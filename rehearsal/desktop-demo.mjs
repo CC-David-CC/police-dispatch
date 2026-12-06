@@ -17,6 +17,12 @@ async function seat(actor, app, roster = codes) {
   await open(p);
   await register(p);
   await launch(p, "Public Safety", app);
+  await p.waitForSelector(".police-workspace");
+  await p.waitForFunction(
+    () => document.querySelector(".window.focused")?.appView,
+  );
+  await p.$eval(".window.focused", async (n) => await n.appView.ready);
+  if (await p.$("[data-op=leave]")) await p.click("[data-op=leave]");
   await p.waitForSelector("[name=code]", { timeout: 6000 });
   await submit(p, "Join", { code: roster[actor] });
   return p;

@@ -87,6 +87,33 @@ export function mount(host) {
               ...s.sources.map((x) => [x.id, x.author + " · " + x.statement]),
             ]),
         );
+    if (s.sources.length) {
+      html +=
+        "<h3>Patrol observations</h3>" +
+        table(
+          ["Observed", "Observation", "Call"],
+          s.sources.map((src) => [
+            src.at,
+            src.statement,
+            s.calls.find((c) => c.source === src.id)?.id || "Awaiting dispatch",
+          ]),
+        );
+      if (dispatcher)
+        for (const src of s.sources.filter(
+          (src) => !s.calls.some((c) => c.source === src.id),
+        )) {
+          html += form(
+            "Open call",
+            '<input type="hidden" name="source" value="' +
+              esc(src.id) +
+              '"><label>Complaint<input required name="title" maxlength="120" value="' +
+              esc(src.statement.slice(0, 120)) +
+              '"></label>' +
+              '<label>Location<input required name="location" maxlength="200" value="'+esc(src.location)+'"></label>',
+            "Open call from observation",
+          );
+        }
+    }
     if (!call) return html;
     html +=
       "<section data-navigation>" +
@@ -104,6 +131,13 @@ export function mount(host) {
         linked.id +
         '">Open case #' +
         linked.id +
+        "</button>";
+    if (s.sharedDesk && !linked)
+      html +=
+        '<button data-op="officer-report" data-id="' +
+        call.id +
+        '">Write officer report for call #' +
+        call.id +
         "</button>";
     if (source)
       html +=

@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from dispatch import dispatch
 from records import records
 from training import training
+from rehearsal.local_desks import desk_code
 
 REPORT_ACTIONS = {
     "Start report",
@@ -91,10 +92,22 @@ def operate(token, data):
         if not seat:
             raise PermissionError("Join with an assigned exercise code.")
         action = data["action"]
-        if action == "Read":
-            return state(db, seat)
+        if action in ("Read", "Enter desk"):
+            shared = False
+            if os.environ.get("POLICE_TRAINING_ROSTER"):
+                allowed = db.execute(
+                    "SELECT exercise FROM seat WHERE credential_hash=%s",
+                    (hashlib.sha256(desk_code("dispatcher").encode()).hexdigest(),),
+                ).fetchone()
+                shared = bool(allowed and allowed["exercise"] == seat["exercise"])
+            if action == "Enter desk":
+                if not shared:
+                    raise PermissionError("This exercise uses assigned roles.")
+                return {"code": desk_code(data.get("role"))}
+            return {**state(db, seat), "sharedDesk": shared}
         db.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))", (seat["exercise"],)
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))",
+            (seat["exercise"],),
         )
         handler = records if action in REPORT_ACTIONS else dispatch
         if action in ("Start exercise", "File observation", "Import signed round"):

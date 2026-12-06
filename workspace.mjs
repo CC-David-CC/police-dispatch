@@ -59,7 +59,7 @@ export function table(headers, rows) {
     "</tbody></table>"
   );
 }
-export function mountWorkspace(host, render) {
+export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   const root = document.createElement("section");
   root.className = "window-content police-workspace";
   const bar = document.createElement("header"),
@@ -72,7 +72,10 @@ export function mountWorkspace(host, render) {
     (host.session()?.public?.kind === "anonymous"
       ? "training-guest"
       : host.session()?.public?.sub);
-  let code = sessionStorage.getItem(key) || "",
+  let code =
+      sessionStorage.getItem(key + "." + defaultRole) ||
+      sessionStorage.getItem(key) ||
+      "",
     state,
     busy = false,
     closed = false;
@@ -81,6 +84,20 @@ export function mountWorkspace(host, render) {
     generation = 0;
   const owner = host.session()?.public?.sub;
   const selection = {};
+  const deskButtons =
+    '<button type="button" data-op="desk" data-role="dispatcher">Work as dispatcher</button> <button type="button" data-op="desk" data-role="officer">Work as officer</button>';
+  async function enterDesk(role) {
+    const grant = state?.sharedDesk
+      ? await api({ action: "Enter desk", role })
+      : await (
+          await host.storage.accountFileContext()
+        ).files.request("enter-desk", { resource: "police-training", role });
+    if (!grant?.code) throw Error("This desktop has no shared training desk.");
+    code = grant.code;
+    // The two apps retain independent roles so a dispatcher can open the officer's report.
+    sessionStorage.setItem(key + "." + defaultRole, code);
+    await refresh();
+  }
   root.addEventListener("input", () => {
     dirty = true;
     generation++;
@@ -133,8 +150,12 @@ export function mountWorkspace(host, render) {
       : "Join a training exercise";
     content.innerHTML = state
       ? '<nav><button data-op="refresh">Refresh</button><button data-op="leave">Leave seat</button></nav>' +
+        (state.sharedDesk ? deskButtons : "") +
         render(state, selection)
-      : form(
+      : (host.session()?.public?.kind === "registered"
+          ? deskButtons
+          : "<p>Sign in to open the dispatch or officer desk.</p>") +
+        form(
           "Join",
           '<label>Exercise code<input name="code" type="password" required autocomplete="off"></label>',
         );
@@ -160,7 +181,17 @@ export function mountWorkspace(host, render) {
     const op = e.target.dataset.op;
     if (busy || !op) return;
     try {
+      if (op === "desk") {
+        busy = true;
+        try {
+          await enterDesk(e.target.dataset.role);
+          status.textContent = "";
+        } finally {
+          busy = false;
+        }
+      }
       if (op === "leave") {
+        sessionStorage.removeItem(key + "." + defaultRole);
         sessionStorage.removeItem(key);
         sessionStorage.removeItem(key + ".target");
         clearSeat();
@@ -172,6 +203,15 @@ export function mountWorkspace(host, render) {
         generation++;
         dirty = false;
         await refresh();
+      }
+      if (op === "officer-report") {
+        const grant = await api({ action: "Enter desk", role: "officer" });
+        sessionStorage.setItem(key + ".officer", grant.code);
+        sessionStorage.setItem(
+          key + ".target",
+          JSON.stringify({ field: "call", id: e.target.dataset.id }),
+        );
+        host.desktop.launch("police-records");
       }
       if (op === "navigate") {
         sessionStorage.setItem(
@@ -317,10 +357,19 @@ export function mountWorkspace(host, render) {
     }
   }, 5000);
   const ready = code
-    ? refresh().catch((err) => {
-        status.textContent = err.message;
-      })
-    : Promise.resolve();
+    ? refresh()
+        .then(async () => {
+          if (defaultRole === "officer" && state.sharedDesk && !state.versions)
+            await enterDesk("officer");
+        })
+        .catch((err) => {
+          status.textContent = err.message;
+        })
+    : host.session()?.public?.kind === "registered"
+      ? enterDesk(defaultRole).catch(() => {
+          draw();
+        })
+      : Promise.resolve();
   return {
     element: root,
     ready,
