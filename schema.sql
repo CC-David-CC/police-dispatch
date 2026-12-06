@@ -46,3 +46,17 @@ CREATE TABLE enrolled_round (
  FOREIGN KEY(exercise,actor) REFERENCES seat,
  FOREIGN KEY(patrol,round_no) REFERENCES webos_shifts.patrol_round(patrol,ordinal)
 );
+
+CREATE FUNCTION police.import_round(ex uuid, guard_name text, run_id uuid, ordinal integer)
+RETURNS uuid LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+ WITH admitted AS (
+   SELECT r.exercise,o.nonce FROM police.enrolled_round r
+   JOIN webos_shifts.patrol_observation o USING(patrol,round_no)
+   WHERE (r.exercise,r.actor,r.patrol,r.round_no)=(ex,guard_name,run_id,ordinal)
+ ), inserted AS (
+   INSERT INTO police.source(exercise,observation) SELECT exercise,nonce FROM admitted
+   ON CONFLICT(exercise,observation) DO NOTHING
+ )
+ SELECT nonce FROM admitted
+$$;
+REVOKE ALL ON FUNCTION police.import_round(uuid,text,uuid,integer) FROM PUBLIC;

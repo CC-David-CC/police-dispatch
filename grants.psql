@@ -1,10 +1,9 @@
 -- Apply after the two schemas using psql -v police_role=your_dedicated_backend_role
 GRANT USAGE ON SCHEMA police,webos_helpdesk,webos_shifts TO :"police_role";
 GRANT SELECT ON ALL TABLES IN SCHEMA police TO :"police_role";
-GRANT INSERT ON police.exercise,police.seat,police.unit,police.source,police.call,police.event,
+GRANT INSERT ON police.exercise,police.seat,police.unit,police.call,police.event,
  police.caller,police.assignment,police.report,police.revision,police.party,police.property,
  police.release,police.release_photo TO :"police_role";
 GRANT UPDATE(state) ON police.assignment TO :"police_role";
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA police TO :"police_role";
-GRANT SELECT (nonce,patrol,round_no) ON webos_shifts.patrol_observation TO :"police_role";
-GRANT SELECT (id,incident,filename,original) ON webos_helpdesk.incident_photo TO :"police_role";
+GRANT EXECUTE ON FUNCTION police.import_round(uuid,text,uuid,integer) TO :"police_role";

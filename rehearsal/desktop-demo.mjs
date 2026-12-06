@@ -63,9 +63,12 @@ async function refresh(p) {
 }
 try {
   const guard = await seat("Guard Lane", "Police Dispatch");
-  await submit(guard, "File observation", {
-    statement: "Empty bicycle rack with cut lock at library entrance",
-  });
+  if (await guard.$('form[data-action="Import signed round"]'))
+    await submit(guard, "Import signed round");
+  else
+    await submit(guard, "File observation", {
+      statement: "Empty bicycle rack with cut lock at library entrance",
+    });
   await guard.close();
   const d = await seat("Desk A", "Police Dispatch");
   const src = await d.$eval("[name=source]", (e) => e.options[1].value);
@@ -150,7 +153,14 @@ try {
   assert.equal(decoded, extract);
   await file(k, fid, "open", { path: name });
   console.log("Verified exported bytes and reopened in Files", snap.sha256);
-  await k.waitForFunction(expected=>[...document.querySelectorAll(".window.focused .cm-content")].some(el=>el.innerText.trim()===expected),{timeout:15000},extract);
+  await k.waitForFunction(
+    (expected) =>
+      [...document.querySelectorAll(".window.focused .cm-content")].some(
+        (el) => el.innerText.trim() === expected,
+      ),
+    { timeout: 15000 },
+    extract,
+  );
   await k.screenshot({ path: "release-in-files.png" });
   await open(k);
   const reopened = await files(k);

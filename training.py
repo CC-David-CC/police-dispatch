@@ -42,19 +42,10 @@ def training(db, seat, action, data):
     require(seat["role"] == "guard", "Guard seat required.")
     if action == "Import signed round":
         row = db.execute(
-            """
-            SELECT o.nonce FROM enrolled_round r JOIN webos_shifts.patrol_observation o
-              USING(patrol,round_no)
-            WHERE r.exercise=%s AND r.actor=%s AND r.patrol=%s AND r.round_no=%s
-        """,
+            "SELECT police.import_round(%s,%s,%s,%s) AS nonce",
             (seat["exercise"], seat["actor"], data.get("patrol"), data.get("round_no")),
         ).fetchone()
-        require(row, "The assigned round needs a signed Shifts observation.")
-        db.execute(
-            """INSERT INTO source(exercise,observation) VALUES(%s,%s)
-                   ON CONFLICT(exercise,observation) DO NOTHING""",
-            (seat["exercise"], row["nonce"]),
-        )
+        require(row["nonce"], "The assigned round needs a signed Shifts observation.")
         return
     # This adapter is installed exclusively in the disposable source fixture.
     enabled = db.execute(

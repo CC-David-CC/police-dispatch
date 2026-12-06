@@ -68,7 +68,7 @@ def state(db, seat):
                 f"SELECT * FROM {table} WHERE exercise=%s ORDER BY {order}"
             )
         result["photos"] = rows(
-            "SELECT r.id AS report,p.id,p.filename,p.original FROM report r JOIN call c ON (c.exercise,c.id)=(r.exercise,r.call) JOIN source s ON (s.exercise,s.id)=(c.exercise,c.source) JOIN webos_helpdesk.incident_photo p ON p.incident=s.incident WHERE r.exercise=%s ORDER BY p.id"
+            "SELECT report,id,filename,original FROM case_photo WHERE exercise=%s ORDER BY id"
         )
         result["releasePhotos"] = rows(
             "SELECT report,release,photo FROM release_photo WHERE exercise=%s ORDER BY report,release,photo"

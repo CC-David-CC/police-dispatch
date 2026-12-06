@@ -20,7 +20,7 @@ Install both schemas together. Grant the dedicated training backend role access 
 psql "$POLICE_DSN" -X -1 -v ON_ERROR_STOP=1 -f police-dispatch/schema.sql -f police-records/schema.sql
 psql "$POLICE_DSN" -X -1 -v ON_ERROR_STOP=1 -v police_role=police_training_app -f police-dispatch/grants.psql
 # Synthetic fixture database only
-psql "$POLICE_DSN" -c 'GRANT USAGE ON SCHEMA police_rehearsal TO police_training_app'
+psql "$POLICE_DSN" -c 'GRANT USAGE ON SCHEMA police_rehearsal TO police_training_app; GRANT INSERT ON police.source TO police_training_app'
 psql "$POLICE_DSN" -c "ALTER FUNCTION police_rehearsal.observe(text,text) SECURITY DEFINER; ALTER FUNCTION police_rehearsal.observe(text,text) SET search_path='pg_catalog'"
 export PYTHONPATH="$PWD/police-dispatch:$PWD/police-records"
 umask 077
@@ -66,3 +66,5 @@ Every exercise-scoped relationship includes its exercise key. The actor and unit
 | assignment | Exercise + call + unit | Current disposition of that unit on that call. A partial unique index prevents two active calls for the same unit. |
 
 The independent multivalued facts for a call are its statements and its assignments. Neither table carries the other's key. Review the Records schema for the analogous decomposition of parties, property, revisions and release evidence. The board, search, and debrief combine these relations at read time. Domain writes execute transactionally under an exercise-scoped lock.
+
+For the native Shifts rehearsal, restore the WebOS schema without data to an isolated database named `webos_police_schema`, then install the two police migrations and grants. As that rehearsal database owner, run `python police-dispatch/rehearsal/native-round.py`. It provisions fictional roster and session fixtures and files an observation through the original PostgreSQL `patrol_observe` operation. Setting `POLICE_NEW_SEATS` to a new private file also issues a fresh exercise for the browser replay. Point the loopback training gateway at this database under its limited role. The guard selects **Import signed round** in the replay. Native source permissions remain in place. An operator enrolls the specific round before the import function can disclose it to the exercise.
