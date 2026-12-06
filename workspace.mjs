@@ -123,6 +123,18 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     const requestCode = code;
     if (host.session()?.public?.sub !== owner)
       throw Error("The desktop identity changed. Reopen this app.");
+    if (host.session()?.public?.kind === "registered") {
+      const ctx = await host.storage.accountFileContext();
+      const value = await ctx.files.request("desk-command", {
+        resource: "police-training",
+        seat: requestCode,
+        command: data,
+      });
+      if (closed || code !== requestCode || !ctx.valid())
+        throw Error("Seat changed.");
+      if (value.error) throw Error(value.error);
+      return value;
+    }
     const response = await fetch("/api/police", {
       method: "POST",
       headers: {
@@ -148,6 +160,15 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
           state.role,
         ].join(" · ")
       : "Join a training exercise";
+    if (
+      !state &&
+      host.session()?.public?.kind !== "registered" &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+    ) {
+      content.innerHTML =
+        "<p>Sign in to WebOS, then reopen this app to enter the shared training exercise.</p>";
+      return;
+    }
     content.innerHTML = state
       ? '<nav><button data-op="refresh">Refresh</button><button data-op="leave">Leave seat</button></nav>' +
         (state.sharedDesk ? deskButtons : "") +

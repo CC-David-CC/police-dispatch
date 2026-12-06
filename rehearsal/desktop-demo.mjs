@@ -32,17 +32,6 @@ async function submit(p, action, fields = {}) {
   await p.waitForSelector('form[data-action="' + action + '"]', {
     timeout: 5000,
   });
-  const redraw = p.waitForResponse(
-    (r) =>
-      r.url().endsWith("/api/police") &&
-      JSON.parse(r.request().postData()).action === "Read",
-  );
-  const pending = p.waitForResponse(
-    (r) =>
-      r.url().endsWith("/api/police") &&
-      JSON.parse(r.request().postData()).action ===
-        (action === "Join" ? "Read" : action),
-  );
   await p.$eval(
     'form[data-action="' + action + '"]',
     (f, fields) => {
@@ -51,9 +40,6 @@ async function submit(p, action, fields = {}) {
     },
     fields,
   );
-  const response = await pending;
-  assert.equal(response.status(), 200, await response.text());
-  await redraw;
   await p.waitForFunction(
     (msg) =>
       document.querySelector(".police-workspace output")?.textContent === msg,
@@ -62,10 +48,18 @@ async function submit(p, action, fields = {}) {
   );
 }
 async function refresh(p) {
-  const pending = p.waitForResponse((r) => r.url().endsWith("/api/police"));
-  await p.click("[data-op=refresh]");
-  await pending;
-  await p.evaluate(() => new Promise((r) => setTimeout(r, 80)));
+  await p.$eval(
+    "[data-op=refresh]",
+    (button) =>
+      new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(button.closest("article"), { childList: true });
+        button.click();
+      }),
+  );
 }
 try {
   const guard = await seat("Guard Lane", "Police Dispatch");
