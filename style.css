@@ -65,3 +65,31 @@
   display: block;
   color: #684015;
 }
+.police-workspace .police-card {
+  margin: 1rem 0;
+  background: white;
+  border: 1px solid #cbd8dc;
+  border-radius: 0.3rem;
+  padding: 0.75rem;
+}
+.police-workspace .police-card h3 { margin-top: 0; }
+.police-workspace .police-desk-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+.police-workspace .police-outbox {
+  align-items: start;
+  background: #fff2ce;
+  border-left: 3px solid #9d6105;
+  padding: 0.7rem;
+  display: block;
+}
+.police-workspace details > summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+}
+.police-workspace textarea {
+  min-width: min(26rem, 70vw);
+}

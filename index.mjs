@@ -6,8 +6,136 @@ import {
   input,
   esc,
 } from "./workspace.mjs";
+import { agencyAdmin } from "./agency-admin.mjs";
+const hidden = (name, value) => '<input type="hidden" name="' + esc(name) + '" value="' + esc(value) + '">';
+const narrative = (label, name) => "<label>" + esc(label) +
+  '<textarea required maxlength="4000" name="' + esc(name) + '" rows="3"></textarea></label>';
+const statusButtons = {
+  Assigned: ["Acknowledged", "Cleared"],
+  Acknowledged: ["Arrived", "Cleared"],
+  Arrived: ["Cleared"],
+};
+function unitControls(assignment) {
+  const actions = statusButtons[assignment.state] ?? [];
+  return actions.length ? form("Unit status", hidden("call", assignment.call) + hidden("unit", assignment.unit) +
+    hidden("expectedState", assignment.state) + choose("Next status", "state", actions.map((state) => [state, state])),
+    "Update " + assignment.unit) : "";
+}
+function operationalDispatch(s, nav) {
+  const dispatcher = s.role === "dispatcher";
+  const field = s.role === "officer";
+  const tabs = dispatcher ? [["board", "Dispatch board"], ["intake", "Intake"], ["handovers", "Shift handover"]] :
+    [["board", field ? "Field desk" : "My desk"]];
+  const tab = tabs.some(([id]) => id === nav.tab) ? nav.tab : tabs[0][0];
+  nav.tab = tab;
+  const navControls = '<nav data-navigation>' + choose("View", "tab", tabs, tab) + '</nav>';
+  const pending = nav.pendingUpdates?.length ? '<section class="police-outbox"><h3>Queued unit updates</h3>' +
+    nav.pendingUpdates.map(({command, conflict}) => '<p>' +
+      esc(command.unit + " · call #" + command.call + " · " + command.state + (conflict ? " · " + conflict : "")) +
+      ' <button type="button" data-op="dismiss-update" data-mutation="' + esc(command.mutation) + '">Dismiss queued update</button></p>').join("") +
+    '<button type="button" data-op="retry-updates">Retry updates</button></section>' : "";
+  const header = navControls + pending;
+  const events = new Map();
+  for (const event of s.timeline) {
+    if (!events.has(event.call)) events.set(event.call, []);
+    events.get(event.call).push(event);
+  }
+  const status = (call) => {
+    const timeline = events.get(call) ?? [];
+    return timeline.find((event) => event.kind === "Closed");
+  };
+  const locationFor = (call) => (events.get(call) ?? []).findLast((event) => event.kind === "Location")?.detail;
+  const openCalls = s.calls.filter((call) => !status(call.id));
+  if (tab === "intake") return header + renderIntake(s);
+  if (tab === "handovers") {
+    const recipients = (s.handoverRecipients ?? []).map((name) => [name, name]);
+    const history = (s.handovers ?? []).map((handover) => {
+      const calls = handover.open_calls ?? [];
+      const controls = handover.to_actor === s.actor && !handover.accepted_at
+        ? form("Accept shift handover", hidden("handover", handover.id), "Accept handover") : "";
+      return '<article class="police-card"><h3>' + esc(handover.from_actor + " to " + handover.to_actor) +
+        "</h3><p>" + esc(handover.created_at + " · " + (handover.accepted_at ? "Accepted " + handover.accepted_at : "Awaiting acceptance")) +
+        "</p><p>" + esc(handover.note) + "</p>" +
+        table(["Call at handover", "Complaint", "Location", "Units"],
+          calls.map((call) => [call.id, call.title, call.location,
+            call.units.map((row) => row.unit + " · " + row.state).join(", ")])) + controls + "</article>";
+    }).join("");
+    return header + "<h2>Shift handover</h2>" + (recipients.length
+      ? form("Send shift handover", choose("Receiving dispatcher", "recipient", recipients) + narrative("Outstanding work", "note"), "Send handover")
+      : "<p>No other dispatcher is available as a handover recipient.</p>") +
+      (history || "<p>No handovers recorded.</p>");
+  }
+  let html = header + "<h2>" + esc(dispatcher ? "Dispatch board" : field ? "My calls" : "My desk") + "</h2>";
+  if (field) html += form("Open field incident",
+    input("Incident", "title") + input("Location", "location") + narrative("Initial field note", "detail"), "Start field incident");
+  if (dispatcher) {
+    html += form("Open call", input("Complaint", "title") + input("Location", "location"));
+    html += table(["Unit", "Officer", "Call", "Status"], s.units.map((unit) => {
+      const assigned = s.assignments.find((a) => a.unit === unit.name && a.state !== "Cleared");
+      return [unit.name, unit.officer, assigned?.call, assigned?.state ?? "Available"];
+    }));
+  }
+  if (s.role === "guard") {
+    return html + (s.rounds ?? []).map((round) =>
+      form("Import signed round", hidden("patrol", round.patrol) + hidden("round_no", round.round_no),
+        "Import signed round " + round.round_no)).join("");
+  }
+  if (!s.calls.length) return html + "<p>No calls to show.</p>";
+  html += table(["Call", "Complaint", "Location", "Disposition"], s.calls.map((call) =>
+    [call.id, call.title, locationFor(call.id), status(call.id)?.detail ?? "Open"]));
+  const call = s.calls.find((row) => row.id === Number(nav.call)) ?? openCalls.at(-1) ?? s.calls.at(-1);
+  nav.call = call.id;
+  html += '<section data-navigation>' + choose("Selected call", "call", s.calls.map((row) => [row.id, "#" + row.id + " " + row.title]), call.id) +
+    "</section>" + table(["Time", "Actor", "Action", "Detail", "Caller"],
+      (events.get(call.id) ?? []).map((e) => [e.at, e.actor, e.kind, e.detail, e.caller]));
+  if (field) html += '<button type="button" data-op="navigate" data-app="police-records" data-field="call" data-id="' +
+    esc(call.id) + '">Open call in Records</button>';
+  if (status(call.id)) return html;
+  const assigned = s.assignments.filter((row) => row.call === call.id);
+  html += assigned.filter((row) => dispatcher || s.units.some((unit) => unit.name === row.unit)).map(unitControls).join("");
+  if (field) html += form("Field update", narrative("Field update", "detail"), "Add field update");
+  if (dispatcher) {
+    const available = s.units.filter((unit) => !s.assignments.some((assign) =>
+      assign.unit === unit.name && (assign.state !== "Cleared" || assign.call === call.id)));
+    html += form("Caller statement", input("Caller", "caller") + narrative("Statement", "statement")) +
+      form("Location", input("Corrected location", "detail"), "Update location") +
+      (available.length ? form("Assign", choose("Available unit", "unit", available.map((u) => [u.name, u.name]))) : "<p>No units available to assign.</p>") +
+      form("Handoff", narrative("Outstanding actions", "detail"), "Add call handoff note") +
+      (assigned.some((a) => a.state !== "Cleared") ? "<p>Clear assigned units before closing the call.</p>" :
+        form("Close", input("Disposition", "disposition"), "Close call"));
+  }
+  return html;
+}
+function renderIntake(s) {
+  const submissions = (s.intakes ?? []).map((intake) => {
+    const receive = (outcome, label, extra = "") => form("Review intake",
+      hidden("intake", intake.id) + hidden("outcome", outcome) + extra +
+      '<label>Review note<input required maxlength="1000" name="resolution"></label>', label);
+    const choices = s.calls.map((call) => [call.id, "#" + call.id + " " + call.title]);
+    return '<article class="police-card"><h3>' + esc(intake.title) + "</h3><p>" +
+      esc([intake.display_label, intake.submitted_at, intake.location].join(" · ")) +
+      "</p><p>" + esc(intake.statement) + "</p><p>" + esc(intake.state) +
+      (intake.call ? " · Call #" + esc(intake.call) : "") + "</p>" +
+      (intake.state === "received"
+        ? receive("accepted", "Accept and open call") +
+          (choices.length ? receive("duplicate", "Link duplicate", choose("Existing call", "call", choices)) : "") +
+          receive("dismissed", "Dismiss submission")
+        : "<p>" + esc([intake.reviewed_by, intake.reviewed_at, intake.resolution].filter(Boolean).join(" · ")) + "</p>") +
+      "</article>";
+  }).join("");
+  const sources = s.sources.filter((src) => !s.calls.some((c) => c.source === src.id));
+  const observations = sources.map((src) => '<article class="police-card"><h3>Patrol observation</h3><p>' +
+    esc(src.author + " · " + src.at) + "</p><p>" + esc(src.statement) + "</p>" +
+    form("Open call", hidden("source", src.id) +
+      '<label>Complaint<input required name="title" maxlength="120" value="' + esc(src.statement.slice(0, 120)) +
+      '"></label><label>Location<input required name="location" maxlength="200" value="' + esc(src.location) + '"></label>',
+      "Open call from observation") + "</article>").join("");
+  return "<h2>Intake</h2><h3>Resident submissions</h3>" + (submissions || "<p>No resident submissions.</p>") +
+    "<h3>Patrol observations</h3>" + (observations || "<p>No unassigned patrol observations.</p>");
+}
 export function mount(host) {
-  return mountWorkspace(host, (s, nav) => {
+  const workspace = mountWorkspace(host, (s, nav) => {
+    if (s.mode) return operationalDispatch(s, nav);
     const dispatcher = s.role === "dispatcher";
     const call =
       s.calls.find((x) => x.id === Number(nav.call)) || s.calls.at(-1);
@@ -189,4 +317,14 @@ export function mount(host) {
     if (dispatcher) html += form("Close", input("Disposition", "disposition"));
     return html;
   });
+  const admin = agencyAdmin(host);
+  workspace.element.append(admin.element);
+  return {
+    element: workspace.element,
+    ready: Promise.all([workspace.ready, admin.ready]),
+    dispose() {
+      admin.dispose?.();
+      workspace.dispose();
+    },
+  };
 }

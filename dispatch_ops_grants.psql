@@ -1,0 +1,3 @@
+-- Apply with psql -v police_role=your_dedicated_backend_role after dispatch_ops.sql.
+GRANT SELECT,INSERT ON police.unit_update_receipt,police.shift_handover,police.shift_handover_call,police.shift_handover_unit,police.shift_handover_ack TO :"police_role";
+GRANT USAGE ON SEQUENCE police.shift_handover_id_seq TO :"police_role";

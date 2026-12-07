@@ -1,5 +1,14 @@
 """Transactions run inside a server-selected exercise and seat."""
 
+from uuid import UUID
+
+UNIT_TRANSITIONS = {
+    "Assigned": ("Acknowledged", "Cleared"),
+    "Acknowledged": ("Arrived", "Cleared"),
+    "Arrived": ("Cleared",),
+}
+
+
 
 def field(data, key, limit=4000):
     value = data.get(key)
@@ -13,6 +22,180 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def dispatch_state(db, seat):
+    """Return operations-only handover information, scoped to eligible desks."""
+    if seat["role"] != "dispatcher":
+        return {}
+    ex = seat["exercise"]
+    handovers = db.execute(
+        """SELECT h.*, a.accepted_at,
+                  coalesce((SELECT jsonb_agg(jsonb_build_object(
+                      'id',hc.call,'title',c.title,'location',hc.location,'units',
+                      coalesce((SELECT jsonb_agg(jsonb_build_object('unit',hu.unit,'state',hu.state)
+                                                 ORDER BY hu.unit)
+                                FROM shift_handover_unit hu
+                                WHERE (hu.exercise,hu.handover,hu.call)=(hc.exercise,hc.handover,hc.call)),
+                               '[]'::jsonb)) ORDER BY hc.call)
+                    FROM shift_handover_call hc JOIN call c ON (c.exercise,c.id)=(hc.exercise,hc.call)
+                    WHERE (hc.exercise,hc.handover)=(h.exercise,h.id)),'[]'::jsonb) AS open_calls
+           FROM shift_handover h LEFT JOIN shift_handover_ack a
+             ON (a.exercise,a.handover)=(h.exercise,h.id)
+           WHERE h.exercise=%s ORDER BY h.id DESC LIMIT 50""",
+        (ex,),
+    ).fetchall()
+    targets = db.execute(
+        "SELECT actor FROM seat WHERE exercise=%s AND role='dispatcher' AND actor<>%s ORDER BY actor",
+        (ex, seat["actor"]),
+    ).fetchall()
+    intakes = db.execute(
+        """SELECT i.id,i.call,i.display_label,i.submitted_at,i.title,i.location,i.statement,
+                  i.state,r.reviewed_by,r.reviewed_at,r.resolution
+           FROM intake i LEFT JOIN intake_review r ON (r.exercise,r.intake)=(i.exercise,i.id)
+           WHERE i.exercise=%s
+           ORDER BY (i.state='received') DESC,i.submitted_at DESC LIMIT 100""",
+        (ex,),
+    ).fetchall()
+    return {"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],
+            "intakes": intakes}
+
+
+
+def conflict(message, **details):
+    return {"conflict": {"message": message, **details}}
+
+
+def unit_status(db, seat, call, data, event):
+    """Apply one legal unit transition or return a stable replay/conflict result."""
+    ex, actor, role = seat["exercise"], seat["actor"], seat["role"]
+    unit, target = field(data, "unit", 120), field(data, "state", 20)
+    row = db.execute(
+        """SELECT a.state,u.officer FROM assignment a
+           JOIN unit u ON (u.exercise,u.name)=(a.exercise,a.unit)
+           WHERE a.exercise=%s AND a.call=%s AND a.unit=%s""",
+        (ex, call, unit),
+    ).fetchone()
+    require(row and (role == "dispatcher" or role == "officer" and row["officer"] == actor),
+            "Choose an assigned unit.")
+    request = data.get("mutation")
+    mutation = UUID(request) if isinstance(request, str) else None
+    expected = data.get("expectedState")
+    if request is not None or expected is not None:
+        require(mutation is not None and expected in UNIT_TRANSITIONS, "Invalid status update identity.")
+        replay = db.execute(
+            """SELECT call,unit,previous_state,target_state,event FROM unit_update_receipt
+               WHERE exercise=%s AND actor=%s AND mutation=%s""",
+            (ex, actor, mutation),
+        ).fetchone()
+        if replay:
+            require((replay["call"], replay["unit"], replay["previous_state"], replay["target_state"])
+                    == (call, unit, expected, target), "Status update identity was already used.")
+            return {"event": str(replay["event"]), "replayed": True}
+        if row["state"] != expected:
+            return conflict(f"{unit} is now {row['state']}. Check the current assignment before sending.",
+                            call=call, unit=unit, currentState=row["state"])
+    require(target in UNIT_TRANSITIONS.get(row["state"], ()), "Invalid unit transition.")
+    db.execute("UPDATE assignment SET state=%s WHERE exercise=%s AND call=%s AND unit=%s",
+               (target, ex, call, unit))
+    event_id = event(target, unit)
+    if mutation:
+        db.execute(
+            """INSERT INTO unit_update_receipt
+               (exercise,actor,mutation,call,unit,previous_state,target_state,event)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (ex, actor, mutation, call, unit, row["state"], target, event_id),
+        )
+    return {"event": str(event_id)}
+
+
+def shift_handover(db, seat, action, data):
+    """Capture open-call context or acknowledge the handover as its recipient."""
+    ex, actor = seat["exercise"], seat["actor"]
+    if action == "Send shift handover":
+        recipient = field(data, "recipient", 120)
+        require(recipient != actor and db.execute(
+            "SELECT 1 FROM seat WHERE exercise=%s AND actor=%s AND role='dispatcher'",
+            (ex, recipient),
+        ).fetchone(), "Choose the receiving dispatcher.")
+        handover = db.execute(
+            """INSERT INTO shift_handover(exercise,from_actor,to_actor,note)
+               VALUES (%s,%s,%s,%s) RETURNING id""",
+            (ex, actor, recipient, field(data, "note")),
+        ).fetchone()
+        db.execute(
+            """INSERT INTO shift_handover_call(exercise,handover,call,location)
+               SELECT c.exercise,%s,c.id,
+                      (SELECT e.detail FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id)
+                       AND e.kind='Location' ORDER BY e.id DESC LIMIT 1)
+               FROM call c WHERE c.exercise=%s AND NOT EXISTS
+               (SELECT 1 FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id) AND e.kind='Closed')""",
+            (handover["id"], ex),
+        )
+        db.execute(
+            """INSERT INTO shift_handover_unit(exercise,handover,call,unit,state)
+               SELECT hc.exercise,hc.handover,hc.call,a.unit,a.state
+               FROM shift_handover_call hc JOIN assignment a USING(exercise,call)
+               WHERE (hc.exercise,hc.handover)=(%s,%s) AND a.state<>'Cleared'""",
+            (ex, handover["id"]),
+        )
+        return {"id": str(handover["id"])}
+    identifier = field(data, "handover", 20)
+    require(identifier.isdecimal(), "Choose a handover.")
+    row = db.execute(
+        "SELECT id FROM shift_handover WHERE exercise=%s AND id=%s AND to_actor=%s",
+        (ex, int(identifier), actor),
+    ).fetchone()
+    require(row, "Choose a handover addressed to this seat.")
+    db.execute(
+        "INSERT INTO shift_handover_ack VALUES (%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING",
+        (ex, row["id"], actor),
+    )
+    return {"id": str(row["id"])}
+
+
+def review_intake(db, seat, data):
+    """Review exactly one received statement and link it to a call when appropriate."""
+    ex, actor = seat["exercise"], seat["actor"]
+    identifier = UUID(field(data, "intake", 36))
+    outcome = field(data, "outcome", 20)
+    require(outcome in ("accepted", "duplicate", "dismissed"), "Choose an intake disposition.")
+    resolution = field(data, "resolution", 1000)
+    row = db.execute(
+        """SELECT i.*,r.reviewed_by,r.resolution
+           FROM intake i LEFT JOIN intake_review r ON (r.exercise,r.intake)=(i.exercise,i.id)
+           WHERE (i.exercise,i.id)=(%s,%s) FOR UPDATE OF i""",
+        (ex, identifier),
+    ).fetchone()
+    require(row, "Choose a submission in this agency.")
+    link = data.get("call") if outcome == "duplicate" else None
+    if row["state"] != "received":
+        if row["state"] == outcome and row["reviewed_by"] == actor and row["resolution"] == resolution and (
+            outcome != "duplicate" or row["call"] == link
+        ):
+            return {"id": row["call"], "replayed": True}
+        return conflict("This submission was already reviewed. See its recorded disposition.",
+                        call=row["call"], currentState=row["state"])
+    if outcome == "accepted":
+        link = db.execute(
+            "INSERT INTO call(exercise,title) VALUES (%s,%s) RETURNING id",
+            (ex, row["title"]),
+        ).fetchone()["id"]
+        db.execute(
+            """INSERT INTO event(exercise,call,actor,kind,detail) VALUES
+               (%s,%s,%s,'Location',%s),(%s,%s,%s,'Intake statement',%s)""",
+            (ex, link, actor, row["location"], ex, link, actor, row["statement"]),
+        )
+    if outcome == "duplicate":
+        require(link and db.execute("SELECT 1 FROM call WHERE (exercise,id)=(%s,%s)", (ex, link)).fetchone(),
+                "Choose a call in this agency to link the duplicate.")
+    db.execute("UPDATE intake SET state=%s,call=%s WHERE (exercise,id)=(%s,%s)",
+               (outcome, link, ex, identifier))
+    db.execute(
+        "INSERT INTO intake_review(exercise,intake,reviewed_by,resolution) VALUES (%s,%s,%s,%s)",
+        (ex, identifier, actor, resolution),
+    )
+    return {"id": link}
+
+
 def dispatch(db, seat, action, data):
     ex, actor, role = seat["exercise"], seat["actor"], seat["role"]
     call = data.get("call")
@@ -24,35 +207,38 @@ def dispatch(db, seat, action, data):
         ).fetchone()["id"]
 
     if action == "Unit status":
-        unit = field(data, "unit")
-        row = db.execute(
-            "SELECT a.state,u.officer FROM assignment a JOIN unit u USING(exercise) WHERE a.exercise=%s AND a.call=%s AND a.unit=%s AND u.name=a.unit",
-            (ex, call, unit),
+        return unit_status(db, seat, call, data, event)
+    if action == "Open field incident":
+        require(seat.get("mode") and role == "officer", "Officer desk required.")
+        call = db.execute(
+            "INSERT INTO call(exercise,title) VALUES (%s,%s) RETURNING id",
+            (ex, field(data, "title", 120)),
+        ).fetchone()["id"]
+        event("Field initiated", field(data, "detail"))
+        event("Location", field(data, "location", 200))
+        return {"id": call}
+    if action == "Field update":
+        require(seat.get("mode") and role == "officer", "Officer desk required.")
+        relevant = db.execute(
+            """SELECT 1 FROM call c WHERE (c.exercise,c.id)=(%s,%s)
+               AND (EXISTS(SELECT 1 FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id)
+                           AND e.actor=%s AND e.kind='Field initiated')
+                    OR EXISTS(SELECT 1 FROM assignment a
+                              JOIN unit u ON (u.exercise,u.name)=(a.exercise,a.unit)
+                              WHERE (a.exercise,a.call)=(c.exercise,c.id) AND u.officer=%s))
+               AND NOT EXISTS(SELECT 1 FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id) AND e.kind='Closed')""",
+            (ex, call, actor, actor),
         ).fetchone()
-        require(
-            row
-            and (
-                role == "dispatcher" or (role == "officer" and row["officer"] == actor)
-            ),
-            "Choose an assigned unit.",
-        )
-        target = field(data, "state")
-        require(
-            target
-            in {
-                "Assigned": ["Acknowledged", "Cleared"],
-                "Acknowledged": ["Arrived", "Cleared"],
-                "Arrived": ["Cleared"],
-            }.get(row["state"], []),
-            "Invalid unit transition.",
-        )
-        db.execute(
-            "UPDATE assignment SET state=%s WHERE exercise=%s AND call=%s AND unit=%s",
-            (target, ex, call, unit),
-        )
-        event(target, unit)
-        return
+        require(relevant, "Choose one of your open calls.")
+        event("Field update", field(data, "detail"))
+        return {}
     require(role == "dispatcher", "Dispatcher seat required.")
+    if action == "Review intake":
+        require(seat.get("mode"), "Named dispatcher desk required.")
+        return review_intake(db, seat, data)
+    if action in ("Send shift handover", "Accept shift handover"):
+        require(seat.get("mode"), "Named dispatcher desk required.")
+        return shift_handover(db, seat, action, data)
     if action == "Open call":
         source = data.get("source") or None
         if source:
@@ -90,9 +276,19 @@ def dispatch(db, seat, action, data):
         event(action, field(data, "detail"))
     elif action == "Assign":
         unit = field(data, "unit")
-        db.execute(
-            "INSERT INTO assignment VALUES (%s,%s,%s,'Assigned')", (ex, call, unit)
-        )
+        if seat.get("mode"):
+            current = db.execute(
+                "SELECT call,state FROM assignment WHERE exercise=%s AND unit=%s AND state<>'Cleared'",
+                (ex, unit),
+            ).fetchone()
+            if current:
+                return conflict(f"{unit} is already {current['state'].lower()} on call #{current['call']}.",
+                                call=current["call"], unit=unit, currentState=current["state"])
+            if db.execute("SELECT 1 FROM assignment WHERE exercise=%s AND call=%s AND unit=%s",
+                          (ex, call, unit)).fetchone():
+                return conflict(f"{unit} has already cleared this call.", call=call, unit=unit,
+                                currentState="Cleared")
+        db.execute("INSERT INTO assignment VALUES (%s,%s,%s,'Assigned')", (ex, call, unit))
         event("Assigned", unit)
     elif action == "Close":
         require(
