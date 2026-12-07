@@ -123,13 +123,22 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       return [];
     }
   }
-  function persistOutbox(next) {
-    // Only replayable unit identifiers and transitions are persisted in this browser tab.
-    if (next.length) sessionStorage.setItem(outboxKey(), JSON.stringify(next));
-    else sessionStorage.removeItem(outboxKey());
+  function persistOutbox(update) {
+    // Read the current tab queue to preserve entries written by another Dispatch window.
+    const next = update(readOutbox());
+    const scope = outboxKey();
+    if (next.length) sessionStorage.setItem(scope, JSON.stringify(next));
+    else sessionStorage.removeItem(scope);
     outbox = next;
     selection.pendingUpdates = outbox;
+    window.dispatchEvent(new CustomEvent("police-outbox-changed", {detail:scope}));
   }
+  window.addEventListener("police-outbox-changed", (event) => {
+    if (!desk || event.detail !== outboxKey()) return;
+    outbox = readOutbox();
+    selection.pendingUpdates = outbox;
+    if (!busy && !dirty) draw();
+  }, {signal: controller.signal});
   async function selectDesk(exercise) {
     const selected = desks.find((row) => row.exercise === exercise);
     if (!selected) throw Error("Choose a desk assigned to this account.");
@@ -145,7 +154,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     } else draw();
   }
   async function changeShift(onDuty) {
-    if (!onDuty && outbox.length) throw Error("Send or dismiss queued unit updates before ending your shift.");
+    if (!onDuty && readOutbox().length) throw Error("Send or dismiss queued unit updates before ending your shift.");
     const result = await accountOperation(onDuty ? "start-shift" : "end-shift", {exercise: desk.exercise});
     desk.onDuty = result.onDuty;
     state = null;
@@ -163,17 +172,18 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     return !navigator.onLine || err?.name === "TypeError" || /network ?error|failed to fetch|network request failed/i.test(err?.message ?? "");
   }
   async function syncOutbox() {
-    if (!desk?.onDuty || !outbox.length) return false;
+    if (!desk?.onDuty) return false;
     let applied = false;
-    for (const entry of [...outbox]) {
+    for (const entry of readOutbox()) {
       if (entry.conflict) continue;
+      const match = (item) => item.command.mutation === entry.command.mutation;
       try {
         const result = await api(entry.command);
         if (result?.conflict) {
-          persistOutbox(outbox.map((item) => item === entry ? {...item, conflict: result.conflict.message} : item));
+          persistOutbox((current) => current.map((item) => match(item) ? {...item, conflict: result.conflict.message} : item));
           status.textContent = result.conflict.message;
         } else {
-          persistOutbox(outbox.filter((item) => item !== entry));
+          persistOutbox((current) => current.filter((item) => !match(item)));
           status.textContent = "Unit update confirmed.";
           applied = true;
         }
@@ -334,7 +344,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
               break;
             case "retry-updates": await refreshQueued(); break;
             case "dismiss-update":
-              persistOutbox(outbox.filter((item) => item.command.mutation !== button.dataset.mutation));
+              persistOutbox((current) => current.filter((item) => item.command.mutation !== button.dataset.mutation));
               status.textContent = "Queued update dismissed.";
               await refresh();
               break;
@@ -471,13 +481,15 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
           action,
         };
         if (desk && action === "Unit status") {
-          if (outbox.length >= 30) throw Error("Send pending unit updates before recording more.");
-          if (outbox.some((item) => item.command.call === command.call && item.command.unit === command.unit)) {
-            throw Error("Send or dismiss the queued update for that unit first.");
-          }
           const {call, unit, state: nextState, expectedState} = command;
-          persistOutbox([...outbox, {command: {action, call, unit, state: nextState, expectedState,
-            mutation: crypto.randomUUID()}}]);
+          persistOutbox((current) => {
+            if (current.length >= 30) throw Error("Send pending unit updates before recording more.");
+            if (current.some((item) => item.command.call === call && item.command.unit === unit)) {
+              throw Error("Send or dismiss the queued update for that unit first.");
+            }
+            return [...current, {command: {action, call, unit, state: nextState, expectedState,
+              mutation: crypto.randomUUID()}}];
+          });
           dirty = false;
           await refreshQueued();
           return;
