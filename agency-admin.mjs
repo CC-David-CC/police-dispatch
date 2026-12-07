@@ -8,7 +8,8 @@ export function agencyAdmin(host) {
       if (!ctx.valid()) throw Error("Reopen Dispatch with your current account.");
       return ctx.files.request(op, {resource: "police-operations", ...data});
     };
-    if (!(await request("admin-status")).admin || !ctx.valid()) return;
+    const access = await request("admin-status");
+    if (!access.admin || !ctx.valid()) return;
     element.hidden = false;
     element.innerHTML = `<details><summary>Provision an agency</summary><form>
       <label>Agency name<input name="name" required maxlength="120"></label>
@@ -19,6 +20,7 @@ export function agencyAdmin(host) {
       <fieldset><legend>Staff</legend></fieldset><button type="button" data-add="staff">Add staff member</button>
       <fieldset><legend>Units</legend></fieldset><button type="button" data-add="units">Add unit</button>
       <fieldset><legend>Vehicle Registry desks</legend></fieldset><button type="button" data-add="registryGrants">Add registry desk</button>
+      ${access.custody ? '<fieldset><legend>Custody facility desks</legend></fieldset><button type="button" data-add="facilityDesks">Add facility desk</button>' : ''}
       <button>Create agency</button><output></output></form></details>`;
     const form = element.querySelector("form");
     const add = (kind) => {
@@ -29,11 +31,13 @@ export function agencyAdmin(host) {
         '<label>Unit name<input name="name" required></label><label>Assigned officer name<input name="officer" required></label>';
       if (kind === "registryGrants") row.innerHTML =
         '<label>WebOS account ID<input name="subject" required></label><label>Registry role<select name="role"><option>applicant</option><option>registrar</option></select></label>';
+      if (kind === "facilityDesks") row.innerHTML =
+        '<label>Facility name<input name="facility" required maxlength="160"></label><label>Staff WebOS account ID<input name="subject" required></label>';
       const remove = document.createElement("button");
       remove.type = "button"; remove.textContent = "Remove";
       remove.onclick = () => row.remove();
       row.append(remove);
-      form.querySelectorAll("fieldset")[["staff","units","registryGrants"].indexOf(kind)].append(row);
+      form.querySelectorAll("fieldset")[["staff","units","registryGrants","facilityDesks"].indexOf(kind)].append(row);
     };
     add("staff");
     for (const b of form.querySelectorAll("[data-add]")) b.onclick = () => add(b.dataset.add);
@@ -46,7 +50,7 @@ export function agencyAdmin(host) {
       for (const k of ["name","profile","mode"]) roster[k] = form.querySelector('[name="'+k+'"]').value;
       roster.publicIntake = form.querySelector('[name="publicIntake"]').checked;
       roster.intakeLabel = roster.publicIntake ? form.querySelector('[name="intakeLabel"]').value : "";
-      for (const kind of ["staff","units","registryGrants"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
+      for (const kind of ["staff","units","registryGrants","facilityDesks"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
         Object.fromEntries(Array.from(row.querySelectorAll("[name]"), el => [el.name,el.value])));
       try {
         const res = await request("provision",{roster});

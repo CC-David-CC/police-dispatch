@@ -18,7 +18,9 @@ def operate_account(subject, operation, request):
     training_admin = bool(subject) and subject in os.environ.get("POLICE_TRAINING_ADMINS", "").split()
     with connection() as db:
         if operation == "admin-status":
-            return {"admin": admin or training_admin, "trainingOnly": training_admin and not admin}
+            return {"admin": admin or training_admin, "trainingOnly": training_admin and not admin,
+                    "custody": bool((admin or training_admin) and db.execute(
+                        "SELECT to_regclass('custody.facility_staff') IS NOT NULL AS installed").fetchone()["installed"])}
         if operation in ("coverage-options","link-coverage"):
             if not (admin or training_admin):
                 raise PermissionError("Agency administrator required.")
@@ -33,6 +35,9 @@ def operate_account(subject, operation, request):
             if roster.get("registryGrants"):
                 from vehicle_registry import provision_desks
                 provision_desks(db, agency, roster["registryGrants"])
+            if roster.get("facilityDesks"):
+                from custody_management import configure
+                configure(db,agency,roster["facilityDesks"])
             return {"exercise": agency}
         if operation == "desks":
             return {"desks": db.execute(DESKS + " ORDER BY e.name,a.actor", (subject,)).fetchall()}
