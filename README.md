@@ -72,3 +72,25 @@ The independent multivalued facts for a call are its statements and its assignme
 For the native Shifts rehearsal, restore the WebOS schema without data to an isolated database named `webos_police_schema`, then install the two police migrations and grants. As that rehearsal database owner, run `python police-dispatch/rehearsal/native-round.py`. It provisions fictional roster and session fixtures and files an observation through the original PostgreSQL `patrol_observe` operation. Setting `POLICE_NEW_SEATS` to a new private file also issues a fresh exercise for the browser replay. Point the loopback training gateway at this database under its limited role. The guard selects **Import signed round** in the replay. Native source permissions remain in place. An operator enrolls the specific round before the import function can disclose it to the exercise.
 
 To enable direct desktop entry for one shared fictional exercise, set `POLICE_TRAINING_ROSTER` to its private roster file in both backend processes. Launch the desktop backend via `python police-dispatch/rehearsal/desktop_service.py "$WEBOS/scripts/run_development.py" ...` with its usual arguments. This explicitly grants all signed-in staging users the dispatcher and officer desks in that exercise. Participants already admitted to the same shared exercise may switch between these two roles. Other exercises keep their assigned roles. The training identities appear as Desk A and Officer Lee in the timeline.
+
+## Named agency desks
+
+The operational gateway resolves the WebOS account ID on every request. Each agency has a mode (operational or training), staff roster, units and its own incident history. In Dispatch, select your agency under **My desks**, then **Start shift**. The field desk shows the officer's calls. Dispatchers use the Intake view to review requests and link duplicates, and Shift handover to transfer outstanding work. Records uses the same shift and account identity.
+
+The service accepts space-separated registered subject IDs in `POLICE_AGENCY_ADMINS`. A listed administrator can use **Provision an agency** in Dispatch. An unrostered user can find their account ID under **My desks**. An operator may also run `python provision.py roster.json` with a provisioning DSN. Both interfaces start with an empty incident history. Use a separate agency ID and named accounts when testing.
+
+An example roster has this shape. Replace the example subject IDs with the actual WebOS account IDs before provisioning.
+
+```json
+{
+  "exercise": "3753f21a-ffc5-4ca3-99f0-51158072e807",
+  "name": "East District",
+  "mode": "training",
+  "profile": "District patrol",
+  "staff": [
+    {"subject": "dispatcher-account-id", "actor": "Day Desk", "role": "dispatcher"},
+    {"subject": "officer-account-id", "actor": "Patrol Officer", "role": "officer"}
+  ],
+  "units": [{"name": "District 1", "officer": "Patrol Officer"}]
+}
+```
