@@ -13,6 +13,10 @@ def provision(db, roster):
     if mode not in ("training", "operational"):
         raise ValueError("Unknown agency mode.")
     name, profile = (field(roster, key, 120) for key in ("name", "profile"))
+    public_intake = roster.get("publicIntake", False)
+    if not isinstance(public_intake, bool):
+        raise ValueError("Public intake must be explicitly enabled or disabled.")
+    intake_label = field(roster, "intakeLabel", 120) if public_intake else None
     if not isinstance(roster.get("staff"), list) or not roster["staff"] or not isinstance(roster.get("units"), list):
         raise ValueError("Supply a staff roster and a unit list.")
     db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (agency,))
@@ -25,13 +29,20 @@ def provision(db, roster):
         def same_rows(fields, submitted, saved):
             return sorted(tuple(field(row, k, 200) for k in fields) for row in submitted) == sorted(
                 tuple(row[k] for k in fields) for row in saved)
+        public_row = db.execute("SELECT label,enabled FROM portal.destination WHERE exercise=%s AND slug='resident'", (agency,)).fetchone()
+        intake_matches = ((public_row == {"label": intake_label, "enabled": True}) if public_intake
+                          else (public_row is None or not public_row["enabled"]))
         if (existing == {"name":name, "profile":profile, "mode":mode}
                 and same_rows(("subject","actor","role"), roster["staff"], members)
-                and same_rows(("name","officer"), roster["units"], units)):
+                and same_rows(("name","officer"), roster["units"], units)
+                and intake_matches):
             return agency
         raise ValueError("This agency ID already has a different roster.")
     db.execute("INSERT INTO exercise(id,profile,name) VALUES (%s,%s,%s)", (agency, profile, name))
     db.execute("INSERT INTO agency VALUES (%s,%s)", (agency, mode))
+    if public_intake:
+        db.execute("INSERT INTO portal.destination(exercise,slug,label,enabled) VALUES (%s,'resident',%s,true)",
+                   (agency, intake_label))
     for member in roster["staff"]:
         subject, actor, role = (field(member, key, 200) for key in ("subject", "actor", "role"))
         if role not in ("officer","dispatcher","clerk","supervisor","guard"):

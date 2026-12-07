@@ -14,6 +14,8 @@ export function agencyAdmin(host) {
       <label>Agency name<input name="name" required maxlength="120"></label>
       <label>Service area<input name="profile" required maxlength="120"></label>
       <label>Environment<select name="mode"><option>training</option><option>operational</option></select></label>
+      <label><input name="publicIntake" type="checkbox"> Enable a public resident report destination</label>
+      <label>Destination label<input name="intakeLabel" maxlength="120" value="Community reports"></label>
       <fieldset><legend>Staff</legend></fieldset><button type="button" data-add="staff">Add staff member</button>
       <fieldset><legend>Units</legend></fieldset><button type="button" data-add="units">Add unit</button>
       <button>Create agency</button><output></output></form></details>`;
@@ -39,6 +41,8 @@ export function agencyAdmin(host) {
       if (submit) submit.disabled = true;
       const roster = {exercise};
       for (const k of ["name","profile","mode"]) roster[k] = form.querySelector('[name="'+k+'"]').value;
+      roster.publicIntake = form.querySelector('[name="publicIntake"]').checked;
+      roster.intakeLabel = roster.publicIntake ? form.querySelector('[name="intakeLabel"]').value : "";
       for (const kind of ["staff","units"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
         Object.fromEntries(Array.from(row.querySelectorAll("[name]"), el => [el.name,el.value])));
       try {
