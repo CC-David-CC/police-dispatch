@@ -1,0 +1,4 @@
+GRANT SELECT,INSERT ON police.coverage_board TO :"police_role";
+GRANT EXECUTE ON FUNCTION police.managed_coverage(text),police.published_dispatch_duties(uuid,timestamptz) TO :"police_role";
+GRANT SELECT ON police.incident_responsibility TO :"police_role";
+GRANT SELECT,INSERT ON police.scheduled_relief TO :"police_role";

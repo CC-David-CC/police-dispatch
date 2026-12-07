@@ -19,6 +19,11 @@ def operate_account(subject, operation, request):
     with connection() as db:
         if operation == "admin-status":
             return {"admin": admin or training_admin, "trainingOnly": training_admin and not admin}
+        if operation in ("coverage-options","link-coverage"):
+            if not (admin or training_admin):
+                raise PermissionError("Agency administrator required.")
+            from dispatch_coverage import configure
+            return configure(db,subject,admin,operation,request)
         if operation == "provision":
             if not admin and not (training_admin and request.get("roster", {}).get("mode") == "training"):
                 raise PermissionError("Agency administrator required.")
@@ -41,6 +46,11 @@ def operate_account(subject, operation, request):
                 db.execute("INSERT INTO duty_shift(exercise,actor) VALUES (%s,%s)", (exercise,seat["actor"]))
             return {"onDuty": True}
         if operation == "end-shift":
+            if seat["role"]=="dispatcher" and seat["onDuty"]:
+                from dispatch_coverage import offer_at_shift_end
+                shift=db.execute("SELECT id,started FROM duty_shift WHERE exercise=%s AND actor=%s AND ended IS NULL",
+                                 (exercise,seat["actor"])).fetchone()
+                offer_at_shift_end(db,seat,shift)
             db.execute("UPDATE duty_shift SET ended=clock_timestamp() WHERE exercise=%s AND actor=%s AND ended IS NULL",
                        (exercise,seat["actor"]))
             return {"onDuty": False}

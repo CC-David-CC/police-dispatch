@@ -57,6 +57,28 @@ export function agencyAdmin(host) {
       } catch (e) { form.querySelector("output").textContent = e.message; }
       finally { if (submit) submit.disabled = false; }
     };
+    const coverage = document.createElement("details");
+    coverage.innerHTML = '<summary>Dispatch coverage from Shifts</summary><form><label>Agency<select name="agency" required></select></label><label>Published staffing board<select name="board" required></select></label><label>Dispatch duty as published<input name="duty" required maxlength="120"></label><button>Link published coverage</button><output></output></form>';
+    element.append(coverage);
+    const cfg = coverage.querySelector("form"), notice = cfg.querySelector("output");
+    coverage.ontoggle = async () => {
+      if (!coverage.open) return;
+      try {
+        const data = await request("coverage-options");
+        if (data.error) throw Error(data.error);
+        cfg.elements.agency.replaceChildren(...data.agencies.map(a => new Option(a.name+" · "+a.mode,a.id)));
+        cfg.elements.board.replaceChildren(...data.boards.map(b => new Option(b.site+" · "+b.week,b.id)));
+        notice.textContent = data.boards.length ? "" : "Publish a staffing board in Shifts to link it here.";
+      } catch (error) {notice.textContent=error.message;}
+    };
+    cfg.onsubmit = async event => {
+      event.preventDefault();
+      try {
+        const data=await request("link-coverage",{exercise:cfg.elements.agency.value,board:cfg.elements.board.value,duty:cfg.elements.duty.value});
+        if (data.error) throw Error(data.error);
+        notice.textContent="Published staffing board linked.";
+      } catch (error) {notice.textContent=error.message;}
+    };
   })().catch(() => {});
   return {element,ready};
 }

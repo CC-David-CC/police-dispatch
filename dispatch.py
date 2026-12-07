@@ -28,7 +28,7 @@ def dispatch_state(db, seat):
         return {}
     ex = seat["exercise"]
     handovers = db.execute(
-        """SELECT h.*, a.accepted_at,
+        """SELECT h.*, a.accepted_at,a.actor AS accepted_by,sr.version AS scheduled_version,
                   coalesce((SELECT jsonb_agg(jsonb_build_object(
                       'id',hc.call,'title',c.title,'location',hc.location,'units',
                       coalesce((SELECT jsonb_agg(jsonb_build_object('unit',hu.unit,'state',hu.state)
@@ -40,9 +40,14 @@ def dispatch_state(db, seat):
                     WHERE (hc.exercise,hc.handover)=(h.exercise,h.id)),'[]'::jsonb) AS open_calls
            FROM shift_handover h LEFT JOIN shift_handover_ack a
              ON (a.exercise,a.handover)=(h.exercise,h.id)
+           LEFT JOIN scheduled_relief sr ON (sr.exercise,sr.handover)=(h.exercise,h.id)
            WHERE h.exercise=%s ORDER BY h.id DESC LIMIT 50""",
         (ex,),
     ).fetchall()
+    from dispatch_coverage import resolve_offer
+    for offer in handovers:
+        if offer["scheduled_version"] and not offer["accepted_at"]:
+            offer["scheduled"] = resolve_offer(db,ex,offer["id"])
     targets = db.execute(
         "SELECT actor FROM seat WHERE exercise=%s AND role='dispatcher' AND actor<>%s ORDER BY actor",
         (ex, seat["actor"]),
@@ -67,7 +72,10 @@ def dispatch_state(db, seat):
            ORDER BY (i.state='received') DESC,i.submitted_at DESC,i.id""",
         (ex,),
     ).fetchall()
-    return {"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],
+    ownership = db.execute("SELECT * FROM incident_responsibility WHERE exercise=%s ORDER BY id",(ex,)).fetchall()
+    from dispatch_coverage import published
+    schedule = published(db,ex) if db.execute("SELECT to_regprocedure('police.published_dispatch_duties(uuid,timestamptz)') AS fn").fetchone()["fn"] else []
+    return {"owners":ownership,"coverage":schedule,"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],
             "intakes": intakes}
 
 
@@ -138,9 +146,10 @@ def shift_handover(db, seat, action, data):
                SELECT c.exercise,%s,c.id,
                       (SELECT e.detail FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id)
                        AND e.kind='Location' ORDER BY e.id DESC LIMIT 1)
-               FROM call c WHERE c.exercise=%s AND NOT EXISTS
+               FROM call c JOIN incident_responsibility owner USING(exercise,id)
+               WHERE c.exercise=%s AND (owner.actor IS NULL OR owner.actor=%s) AND NOT EXISTS
                (SELECT 1 FROM event e WHERE (e.exercise,e.call)=(c.exercise,c.id) AND e.kind='Closed')""",
-            (handover["id"], ex),
+            (handover["id"], ex, actor),
         )
         db.execute(
             """INSERT INTO shift_handover_unit(exercise,handover,call,unit,state)
@@ -153,10 +162,31 @@ def shift_handover(db, seat, action, data):
     identifier = field(data, "handover", 20)
     require(identifier.isdecimal(), "Choose a handover.")
     row = db.execute(
-        "SELECT id FROM shift_handover WHERE exercise=%s AND id=%s AND to_actor=%s",
-        (ex, int(identifier), actor),
+        "SELECT id,to_actor FROM shift_handover WHERE exercise=%s AND id=%s",
+        (ex, int(identifier)),
     ).fetchone()
     require(row, "Choose a handover addressed to this seat.")
+    accepted=db.execute("SELECT actor FROM shift_handover_ack WHERE exercise=%s AND handover=%s",(ex,row["id"])).fetchone()
+    if accepted:
+        require(accepted["actor"]==actor,"This handover was accepted by another desk.")
+        return {"id":str(row["id"])}
+    from dispatch_coverage import resolve_offer
+    current=resolve_offer(db,ex,row["id"])
+    if current:
+        require(current["actor"]==actor and current["due"] and current["status"]=="On duty",
+                "The current roster and a checked-in dispatcher are required for scheduled relief.")
+    else:
+        require(row["to_actor"]==actor,"Choose a handover addressed to this seat.")
+    require(not db.execute("""SELECT 1 FROM shift_handover h JOIN shift_handover_call hc
+        ON (hc.exercise,hc.handover)=(h.exercise,h.id)
+        JOIN event e ON (e.exercise,e.call)=(hc.exercise,hc.call)
+        WHERE h.exercise=%s AND h.id=%s AND e.kind='Dispatch coverage accepted' AND e.at>=h.created_at""",
+        (ex,row["id"])).fetchone(),"An incident has already been covered by another desk. Review the current board.")
+    require(not db.execute("""SELECT 1 FROM shift_handover_call offered
+        JOIN shift_handover_call newer USING(exercise,call)
+        JOIN shift_handover_ack ack ON (ack.exercise,ack.handover)=(newer.exercise,newer.handover)
+        WHERE offered.exercise=%s AND offered.handover=%s AND newer.handover>offered.handover""",(ex,row["id"])).fetchone(),
+        "A later handover already transferred responsibility. Review the current board.")
     db.execute(
         "INSERT INTO shift_handover_ack VALUES (%s,%s,%s,clock_timestamp()) ON CONFLICT DO NOTHING",
         (ex, row["id"], actor),
@@ -280,7 +310,13 @@ def dispatch(db, seat, action, data):
         ).fetchone(),
         "Call is closed.",
     )
-    if action == "Caller statement":
+    if action == "Cover incident":
+        require(seat.get("mode"),"Start a named dispatch shift.")
+        owner = db.execute("SELECT actor,on_duty FROM incident_responsibility WHERE exercise=%s AND id=%s",(ex,call)).fetchone()
+        require(owner and (owner["actor"] or "")==data.get("previousOwner") and not owner["on_duty"],
+                "The coverage changed. Review the responsible desk.")
+        event("Dispatch coverage accepted",field(data,"reason"))
+    elif action == "Caller statement":
         eid = event(action, field(data, "statement"))
         db.execute(
             "INSERT INTO caller VALUES (%s,%s,%s)",

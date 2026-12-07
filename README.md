@@ -94,3 +94,9 @@ An example roster has this shape. Replace the example subject IDs with the actua
   "units": [{"name": "District 1", "officer": "Patrol Officer"}]
 }
 ```
+
+### Published dispatch coverage
+
+An agency administrator who manages a staffing board in Shifts can open **Dispatch coverage from Shifts**, link the published week to a jurisdiction and enter the dispatch duty exactly as published. The handover view reads that duty's scheduled slot and the named dispatcher's actual desk status. At the end of a covered dispatch shift, one contiguous relief slot generates a handover for outstanding incidents. The incoming dispatcher starts their desk shift and accepts it. A changed publication resolves the same slot to its current worker. An uncovered, ambiguous or unavailable roster leaves responsibility visible for Dispatch. A dispatcher can take responsibility for an uncovered incident with a recorded reason.
+
+Apply `incident_responsibility.sql`, `coverage.sql`, `scheduled_relief.sql` and `coverage_grants.psql` in order after the agency and handover migrations. The staffing integration requires the WorldOS Shifts published-roster schema. The PostgreSQL boundary exercise in `rehearsal/coverage-source.py` checks two native publication editions in a rolled-back training transaction. The parent desktop test covers a manually accepted handover and the incoming desk's outstanding action.

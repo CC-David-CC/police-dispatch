@@ -51,16 +51,20 @@ function operationalDispatch(s, nav) {
     const recipients = (s.handoverRecipients ?? []).map((name) => [name, name]);
     const history = (s.handovers ?? []).map((handover) => {
       const calls = handover.open_calls ?? [];
-      const controls = handover.to_actor === s.actor && !handover.accepted_at
+      const recipient = handover.accepted_by || (handover.scheduled ? handover.scheduled.actor : handover.to_actor);
+      const controls = recipient === s.actor && !handover.accepted_at && (!handover.scheduled || handover.scheduled.due)
         ? form("Accept shift handover", hidden("handover", handover.id), "Accept handover") : "";
-      return '<article class="police-card"><h3>' + esc(handover.from_actor + " to " + handover.to_actor) +
+      return '<article class="police-card"><h3>' + esc(handover.from_actor + " to " + (recipient || "Dispatch coverage gap")) +
         "</h3><p>" + esc(handover.created_at + " · " + (handover.accepted_at ? "Accepted " + handover.accepted_at : "Awaiting acceptance")) +
-        "</p><p>" + esc(handover.note) + "</p>" +
+        "</p>" + (handover.scheduled ? "<p>"+esc((handover.scheduled.status||"Coverage gap")+" · published revision "+(handover.scheduled.version??"unavailable"))+"</p>" : "") + "<p>" + esc(handover.note) + "</p>" +
         table(["Call at handover", "Complaint", "Location", "Units"],
           calls.map((call) => [call.id, call.title, call.location,
             call.units.map((row) => row.unit + " · " + row.state).join(", ")])) + controls + "</article>";
     }).join("");
-    return header + "<h2>Shift handover</h2>" + (recipients.length
+    const coverage = s.coverage?.length ? '<h3>Published dispatch coverage</h3>' +
+      table(['Site','Start','End','Scheduled dispatcher','Duty status','Roster revision'],
+        s.coverage.map(row => [row.site,row.starts,row.ends,row.actor,row.status,row.version])) : '';
+    return header + "<h2>Shift handover</h2>" + coverage + (recipients.length
       ? form("Send shift handover", choose("Receiving dispatcher", "recipient", recipients) + narrative("Outstanding work", "note"), "Send handover")
       : "<p>No other dispatcher is available as a handover recipient.</p>") +
       (history || "<p>No handovers recorded.</p>");
@@ -81,7 +85,21 @@ function operationalDispatch(s, nav) {
         "Import signed round " + round.round_no)).join("");
   }
   if (!s.calls.length) return html + "<p>No calls to show.</p>";
-  html += table(["Call", "Complaint", "Location", "Disposition"], s.calls.map((call) =>
+  if (dispatcher) {
+    const owners = new Map(s.owners.map(row => [row.id,row]));
+    html += table(["Incident", "Location", "Last update", "Responsible desk", "Outstanding action"], s.calls.map(call => {
+      const history = events.get(call.id) || [], last = history.at(-1), closed = status(call.id);
+      const owner = owners.get(call.id), active = s.assignments.filter(a=>a.call===call.id && a.state!=="Cleared");
+      const note = history.findLast(event=>event.kind==="Handoff");
+      const responsible = owner?.actor ? owner.actor+(owner.on_duty?"":" · off duty") : "Dispatch queue";
+      let next;
+      if (closed) next="Closed · "+closed.detail;
+      else if (note) next=note.detail;
+      else if (active.length) next=active.map(a=>a.unit+" · "+({Assigned:"acknowledge assignment",Acknowledged:"report arrival or clear",Arrived:"record disposition"}[a.state]||a.state)).join(", ");
+      else next="Assign a unit or record a disposition";
+      return ["#"+call.id+" "+call.title,locationFor(call.id),last ? last.kind+" · "+last.detail : "",closed?"":responsible,next];
+    }));
+  } else html += table(["Incident", "Complaint", "Location", "Disposition"], s.calls.map(call =>
     [call.id, call.title, locationFor(call.id), status(call.id)?.detail ?? "Open"]));
   const call = s.calls.find((row) => row.id === Number(nav.call)) ?? openCalls.at(-1) ?? s.calls.at(-1);
   nav.call = call.id;
@@ -95,6 +113,9 @@ function operationalDispatch(s, nav) {
   html += assigned.filter((row) => dispatcher || s.units.some((unit) => unit.name === row.unit)).map(unitControls).join("");
   if (field) html += form("Field update", narrative("Field update", "detail"), "Add field update");
   if (dispatcher) {
+    const owner = s.owners.find(r=>r.id===call.id);
+    if (owner && !owner.on_duty) html += form("Cover incident",
+      hidden("previousOwner",owner.actor || "") + input("Coverage reason","reason"),"Take dispatch responsibility");
     const available = s.units.filter((unit) => !s.assignments.some((assign) =>
       assign.unit === unit.name && (assign.state !== "Cleared" || assign.call === call.id)));
     html += form("Caller statement", input("Caller", "caller") + narrative("Statement", "statement")) +
