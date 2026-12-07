@@ -1,6 +1,6 @@
 """Transactions run inside a server-selected exercise and seat."""
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 UNIT_TRANSITIONS = {
     "Assigned": ("Acknowledged", "Cleared"),
@@ -158,7 +158,8 @@ def review_intake(db, seat, data):
     identifier = UUID(field(data, "intake", 36))
     outcome = field(data, "outcome", 20)
     require(outcome in ("accepted", "duplicate", "dismissed"), "Choose an intake disposition.")
-    resolution = field(data, "resolution", 1000)
+    resolution = field(data, "resolution", 500)
+    nonce = UUID(field(data, "mutation", 36)) if data.get("mutation") is not None else uuid4()
     row = db.execute(
         """SELECT i.*,r.reviewed_by,r.resolution
            FROM intake i LEFT JOIN intake_review r ON (r.exercise,r.intake)=(i.exercise,i.id)
@@ -190,8 +191,9 @@ def review_intake(db, seat, data):
     db.execute("UPDATE intake SET state=%s,call=%s WHERE (exercise,id)=(%s,%s)",
                (outcome, link, ex, identifier))
     db.execute(
-        "INSERT INTO intake_review(exercise,intake,reviewed_by,resolution) VALUES (%s,%s,%s,%s)",
-        (ex, identifier, actor, resolution),
+        """INSERT INTO intake_review(exercise,intake,reviewed_by,resolution,disposition,call,mutation)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (ex, identifier, actor, resolution, outcome, link, nonce),
     )
     return {"id": link}
 

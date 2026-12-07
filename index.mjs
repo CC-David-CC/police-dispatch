@@ -109,8 +109,8 @@ function operationalDispatch(s, nav) {
 function renderIntake(s) {
   const submissions = (s.intakes ?? []).map((intake) => {
     const receive = (outcome, label, extra = "") => form("Review intake",
-      hidden("intake", intake.id) + hidden("outcome", outcome) + extra +
-      '<label>Review note<input required maxlength="1000" name="resolution"></label>', label);
+      hidden("intake", intake.id) + hidden("outcome", outcome) + hidden("mutation", crypto.randomUUID()) + extra +
+      '<label>Review note<input required maxlength="500" name="resolution"></label>', label);
     const choices = s.calls.map((call) => [call.id, "#" + call.id + " " + call.title]);
     return '<article class="police-card"><h3>' + esc(intake.title) + "</h3><p>" +
       esc([intake.display_label, intake.submitted_at, intake.location].join(" · ")) +

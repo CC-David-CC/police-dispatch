@@ -63,9 +63,10 @@ with psycopg.connect(os.environ["POLICE_DSN"], row_factory=dict_row,
         assert snapshot["open_calls"][0]["location"] == "North rack"
 
         intake = db.execute(
-            """INSERT INTO intake(exercise,display_label,title,location,statement)
-               VALUES (%s,'Fictional reporter','Found umbrella','Library','Umbrella left by the door') RETURNING id""",
-            (agency,),
+            """INSERT INTO intake(exercise,display_label,title,location,statement,source,mutation,payload_sha256)
+               VALUES (%s,'Fictional reporter','Found umbrella','Library','Umbrella left by the door',
+                       'training',%s,%s) RETURNING id""",
+            (agency, uuid4(), bytes(32)),
         ).fetchone()["id"]
         reviewed = dict(intake=str(intake), outcome="accepted", resolution="Triage accepted.")
         rejected(lambda: act("Officer A", "Review intake", **reviewed))
