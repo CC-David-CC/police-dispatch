@@ -13,6 +13,23 @@ def provision(db, roster):
     if mode not in ("training", "operational"):
         raise ValueError("Unknown agency mode.")
     name, profile = (field(roster, key, 120) for key in ("name", "profile"))
+    if not isinstance(roster.get("staff"), list) or not roster["staff"] or not isinstance(roster.get("units"), list):
+        raise ValueError("Supply a staff roster and a unit list.")
+    db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (agency,))
+    existing = db.execute("""SELECT e.name,e.profile,a.mode FROM exercise e JOIN agency a ON a.exercise=e.id
+                             WHERE e.id=%s""",(agency,)).fetchone()
+    if existing:
+        members = db.execute("""SELECT s.subject,s.actor,t.role FROM staff_account s JOIN seat t USING(exercise,actor)
+                                WHERE s.exercise=%s ORDER BY subject""",(agency,)).fetchall()
+        units = db.execute("SELECT name,officer FROM unit WHERE exercise=%s ORDER BY name",(agency,)).fetchall()
+        def same_rows(fields, submitted, saved):
+            return sorted(tuple(field(row, k, 200) for k in fields) for row in submitted) == sorted(
+                tuple(row[k] for k in fields) for row in saved)
+        if (existing == {"name":name, "profile":profile, "mode":mode}
+                and same_rows(("subject","actor","role"), roster["staff"], members)
+                and same_rows(("name","officer"), roster["units"], units)):
+            return agency
+        raise ValueError("This agency ID already has a different roster.")
     db.execute("INSERT INTO exercise(id,profile,name) VALUES (%s,%s,%s)", (agency, profile, name))
     db.execute("INSERT INTO agency VALUES (%s,%s)", (agency, mode))
     for member in roster["staff"]:
