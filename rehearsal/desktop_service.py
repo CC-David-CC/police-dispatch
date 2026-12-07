@@ -55,10 +55,17 @@ class TrainingGateway(FileGateway):
 
     def _dispatch(self, principal, request):
         resource = request.get("resource")
-        if resource in ("police-operations", "public-safety-portal", "vehicle-registry", "custody-management"):
+        if resource in ("police-operations", "public-safety-portal", "vehicle-registry", "custody-management", "worldos-public-safety"):
             import psycopg
             try:
-                if resource == "custody-management":
+                if resource == "worldos-public-safety":
+                    if principal.kind != "registered" or request.get("operation") != "overview":
+                        raise PermissionError("Sign in to view incident work.")
+                    from worldos_public_safety import overview
+                    from service import connection
+                    with connection() as db:
+                        result = overview(db,principal.sub,request["agency"])
+                elif resource == "custody-management":
                     if principal.kind != "registered":
                         raise PermissionError("Sign in to open Custody Management.")
                     from custody_management import operate
@@ -132,7 +139,7 @@ class TrainingGateway(FileGateway):
 
 
 if __name__ == "__main__":
-    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     script = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(script.parent))
     webos_storage.FileGateway = TrainingGateway

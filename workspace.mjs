@@ -300,7 +300,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     if (desk) {
       const controls = '<nav>' + appendControl("desk-list", "My desks") +
         (desk.onDuty
-          ? appendControl("refresh", "Refresh") + appendControl("end-shift", "End shift")
+          ? appendControl("refresh", "Refresh") + (state?.incidentOverview && desk.role!=="guard" ? appendControl("overview", "Incident overview") : "") + appendControl("end-shift", "End shift")
           : appendControl("start-shift", "Start shift")) + '</nav>';
       content.innerHTML = controls + (state ? render(state, selection) :
         '<p>' + (desk.onDuty ? "Refresh to open the current shift." : "Start your shift to open this desk.") + '</p>');
@@ -393,6 +393,11 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
           dirty = false;
           if (desk) await refreshQueued();
         } finally { setBusy(false); }
+      }
+      if (op === "overview" && desk?.onDuty) {
+        const {showIncidentOverview}=await import('./incident-overview.mjs');
+        const agency=desk.exercise;
+        await showIncidentOverview(root,()=>accountOperation("overview",{resource:"worldos-public-safety",agency}));
       }
       if (op === "officer-report") {
         const grant = await api({ action: "Enter desk", role: "officer" });

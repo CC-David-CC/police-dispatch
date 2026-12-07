@@ -1,5 +1,6 @@
 """Loopback training gateway. Set POLICE_DSN and place police-records on PYTHONPATH."""
 
+from importlib.util import find_spec
 import hashlib
 import json
 import os
@@ -49,6 +50,7 @@ def state(db, seat):
         from dispatch import dispatch_state
         result.update(dispatch_state(db, seat))
         result["mode"] = seat["mode"]
+        result["incidentOverview"] = find_spec("worldos_public_safety") is not None
         result["agency"] = str(ex)
         if seat["role"] == "guard":
             for key in ("assignments", "timeline", "sources", "calls", "units", "reports"):
