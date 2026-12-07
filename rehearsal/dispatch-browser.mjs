@@ -128,9 +128,10 @@ try {
   await field.setOfflineMode(false);
   await contains(field,workspace + ".police-outbox","is now Cleared");
   await button(field,"Dismiss queued update",workspace);
-  assert.equal(await field.$(workspace + ".police-outbox"),null);
+  await field.waitForSelector(workspace + ".police-outbox",{hidden:true});
   await button(field,"End shift",workspace);
   await button(field,"Start shift",workspace);
+  await field.waitForSelector(formSelector("Open field incident"));
   assert.deepEqual(problems,[]);
   console.log(JSON.stringify({namedDesks:true,assignmentConflict:true,officerCallScope:true,offlineRetried:true,offlineConflictReviewed:true,
     fieldIncident:true,handoverAccepted:true,shiftEndedAndReopened:true},null,2));
