@@ -55,10 +55,17 @@ class TrainingGateway(FileGateway):
 
     def _dispatch(self, principal, request):
         resource = request.get("resource")
-        if resource in ("police-operations", "public-safety-portal"):
+        if resource in ("police-operations", "public-safety-portal", "vehicle-registry"):
             import psycopg
             try:
-                if resource == "police-operations":
+                if resource == "vehicle-registry":
+                    if principal.kind != "registered":
+                        raise PermissionError("Sign in to open Vehicle Registry.")
+                    from vehicle_registry import operate as registry_command
+                    from service import connection
+                    with connection() as db:
+                        result = registry_command(db, principal.sub, request)
+                elif resource == "police-operations":
                     if principal.kind != "registered":
                         raise PermissionError("Sign in with a rostered account.")
                     from operations import operate_account

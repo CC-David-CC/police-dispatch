@@ -23,7 +23,12 @@ def operate_account(subject, operation, request):
             if not admin and not (training_admin and request.get("roster", {}).get("mode") == "training"):
                 raise PermissionError("Agency administrator required.")
             from provision import provision
-            return {"exercise": provision(db, request["roster"])}
+            roster = request["roster"]
+            agency = provision(db, roster)
+            if roster.get("registryGrants"):
+                from vehicle_registry import provision_desks
+                provision_desks(db, agency, roster["registryGrants"])
+            return {"exercise": agency}
         if operation == "desks":
             return {"desks": db.execute(DESKS + " ORDER BY e.name,a.actor", (subject,)).fetchall()}
         exercise = str(UUID(str(request.get("exercise"))))
