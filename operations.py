@@ -19,6 +19,9 @@ def operate_account(subject, operation, request):
     with connection() as db:
         if operation == "admin-status":
             return {"admin": admin or training_admin, "trainingOnly": training_admin and not admin,
+                    "partnerDesks": bool((admin or training_admin) and db.execute(
+                        "SELECT to_regclass('webos_legal.custody_issuer') IS NOT NULL AND "
+                        "to_regclass('webos_fleet.custody_staff') IS NOT NULL AS installed").fetchone()["installed"]),
                     "custody": bool((admin or training_admin) and db.execute(
                         "SELECT to_regclass('custody.facility_staff') IS NOT NULL AS installed").fetchone()["installed"])}
         if operation in ("coverage-options","link-coverage"):
@@ -38,6 +41,12 @@ def operate_account(subject, operation, request):
             if roster.get("facilityDesks"):
                 from custody_management import configure
                 configure(db,agency,roster["facilityDesks"])
+            if roster.get("issuingDesks"):
+                from webos_legal_backend.custody_orders import configure
+                configure(db,agency,roster["issuingDesks"])
+            if roster.get("transportDesks"):
+                from webos_fleet_backend.person_transport import configure
+                configure(db,agency,roster["transportDesks"])
             return {"exercise": agency}
         if operation == "desks":
             return {"desks": db.execute(DESKS + " ORDER BY e.name,a.actor", (subject,)).fetchall()}

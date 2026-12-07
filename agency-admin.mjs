@@ -21,6 +21,7 @@ export function agencyAdmin(host) {
       <fieldset><legend>Units</legend></fieldset><button type="button" data-add="units">Add unit</button>
       <fieldset><legend>Vehicle Registry desks</legend></fieldset><button type="button" data-add="registryGrants">Add registry desk</button>
       ${access.custody ? '<fieldset><legend>Custody facility desks</legend></fieldset><button type="button" data-add="facilityDesks">Add facility desk</button>' : ''}
+      ${access.partnerDesks ? '<fieldset><legend>Legal issuing desks</legend></fieldset><button type="button" data-add="issuingDesks">Add issuing desk</button><fieldset><legend>Fleet person transport</legend></fieldset><button type="button" data-add="transportDesks">Add transport desk</button>' : ''}
       <button>Create agency</button><output></output></form></details>`;
     const form = element.querySelector("form");
     const add = (kind) => {
@@ -33,11 +34,15 @@ export function agencyAdmin(host) {
         '<label>WebOS account ID<input name="subject" required></label><label>Registry role<select name="role"><option>applicant</option><option>registrar</option></select></label>';
       if (kind === "facilityDesks") row.innerHTML =
         '<label>Facility name<input name="facility" required maxlength="160"></label><label>Staff WebOS account ID<input name="subject" required></label>';
+      if (kind === "issuingDesks" || kind === "transportDesks") {
+        row.innerHTML='<label>WebOS account ID<input name="subject" required></label>';
+        if (kind === "transportDesks") row.innerHTML+='<label>Transport duty<select name="duty"><option>coordinator</option><option>driver</option></select></label>';
+      }
       const remove = document.createElement("button");
       remove.type = "button"; remove.textContent = "Remove";
       remove.onclick = () => row.remove();
       row.append(remove);
-      form.querySelectorAll("fieldset")[["staff","units","registryGrants","facilityDesks"].indexOf(kind)].append(row);
+      form.querySelector('[data-add="'+kind+'"]').previousElementSibling.append(row);
     };
     add("staff");
     for (const b of form.querySelectorAll("[data-add]")) b.onclick = () => add(b.dataset.add);
@@ -50,7 +55,7 @@ export function agencyAdmin(host) {
       for (const k of ["name","profile","mode"]) roster[k] = form.querySelector('[name="'+k+'"]').value;
       roster.publicIntake = form.querySelector('[name="publicIntake"]').checked;
       roster.intakeLabel = roster.publicIntake ? form.querySelector('[name="intakeLabel"]').value : "";
-      for (const kind of ["staff","units","registryGrants","facilityDesks"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
+      for (const kind of ["staff","units","registryGrants","facilityDesks","issuingDesks","transportDesks"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
         Object.fromEntries(Array.from(row.querySelectorAll("[name]"), el => [el.name,el.value])));
       try {
         const res = await request("provision",{roster});
