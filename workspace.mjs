@@ -152,7 +152,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     selection.pendingUpdates = outbox;
     if (desk.onDuty) {
       await refresh();
-      await syncOutbox();
+      await refreshQueued();
     } else draw();
   }
   async function changeShift(onDuty) {
@@ -162,7 +162,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     state = null;
     if (desk.onDuty) {
       await refresh();
-      await syncOutbox();
+      await refreshQueued();
     } else {
       outbox = [];
       for (const field of Object.keys(selection)) delete selection[field];
@@ -186,7 +186,6 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
           status.textContent = result.conflict.message;
         } else {
           persistOutbox((current) => current.filter((item) => !match(item)));
-          status.textContent = "Unit update confirmed.";
           applied = true;
         }
       } catch (error) {
@@ -201,8 +200,10 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     return applied;
   }
   async function refreshQueued() {
-    if (await syncOutbox()) await refresh();
-    else draw();
+    if (await syncOutbox()) {
+      await refresh();
+      if (!outbox.length) status.textContent = "Unit update confirmed.";
+    } else draw();
   }
   async function enterDesk(role) {
     const grant = state?.sharedDesk

@@ -23,10 +23,18 @@ async function fill(page, action, values) {
   }
   return form;
 }
-async function submit(page, action, values) { await (await (await fill(page,action,values)).$("button")).click(); }
+async function submit(page, action, values) {
+  await page.bringToFront();
+  await (await (await fill(page,action,values)).$("button")).click();
+}
 async function contains(page, selector, text) {
-  await page.waitForFunction((selector,text) => document.querySelector(selector)?.textContent.includes(text),
-    {timeout:15000}, selector, text);
+  try {
+    await page.waitForFunction((selector,text) => document.querySelector(selector)?.textContent.includes(text),
+      {timeout:15000}, selector, text);
+  } catch (error) {
+    const current = await page.$eval(workspace + "output", (element) => element.textContent).catch(() => "(unavailable)");
+    throw new Error("Expected " + text + ", active desk status was " + current, {cause:error});
+  }
 }
 async function view(page, name) { await page.select(workspace + 'select[name="tab"]', name); }
 async function selectCall(page, title) {
