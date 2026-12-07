@@ -12,7 +12,29 @@ from aiohttp import web
 
 class TrainingGateway(FileGateway):
     def _dispatch(self, principal, request):
-        if request.get("resource") != "police-training":
+        resource = request.get("resource")
+        if resource in ("police-operations", "public-safety-portal"):
+            import psycopg
+            try:
+                if resource == "police-operations":
+                    if principal.kind != "registered":
+                        raise PermissionError("Sign in with a rostered account.")
+                    from operations import operate_account
+                    result = operate_account(principal.sub, request.get("operation"), request)
+                else:
+                    from portal import portal
+                    from service import connection
+                    with connection() as db:
+                        result = portal(db, principal.sub if principal.kind == "registered" else None,
+                                        request.get("operation"), request)
+                return json.loads(json.dumps(result, default=str))
+            except PermissionError as exc:
+                raise web.HTTPForbidden(text=str(exc)) from None
+            except (ValueError, KeyError, TypeError) as exc:
+                return {"error": str(exc)}
+            except (psycopg.IntegrityError, psycopg.DataError):
+                return {"error": "Conflicting update or invalid reference. Refresh and try again."}
+        if resource != "police-training":
             return super()._dispatch(principal, request)
         if principal.kind != "registered":
             raise web.HTTPForbidden(text="Sign in to open a training desk.")

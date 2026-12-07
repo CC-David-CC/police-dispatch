@@ -78,6 +78,24 @@ def state(db, seat):
         result["reports"] = rows(
             "SELECT id,call FROM report WHERE exercise=%s AND call IS NOT NULL ORDER BY id"
         )
+    if "mode" in seat:
+        from dispatch import dispatch_state
+        result.update(dispatch_state(db, seat))
+        result["mode"] = seat["mode"]
+        result["agency"] = str(ex)
+        if seat["role"] == "officer":
+            calls = {row["id"] for row in db.execute("""
+                SELECT call AS id FROM assignment a JOIN unit u
+                 ON (a.exercise,a.unit)=(u.exercise,u.name)
+                 WHERE a.exercise=%s AND u.officer=%s
+                UNION SELECT call FROM event WHERE exercise=%s AND actor=%s AND kind='Field initiated'
+                """, (ex, seat["actor"], ex, seat["actor"]))}
+            result["calls"] = [c for c in result["calls"] if c["id"] in calls]
+            result["units"] = [u for u in result["units"] if u["officer"] == seat["actor"]]
+            for key in ("assignments", "timeline"):
+                result[key] = [row for row in result[key] if row["call"] in calls]
+            sources = {c["source"] for c in result["calls"]}
+            result["sources"] = [row for row in result["sources"] if row["id"] in sources]
     return result
 
 
@@ -109,10 +127,15 @@ def operate(token, data):
             "SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))",
             (seat["exercise"],),
         )
-        handler = records if action in REPORT_ACTIONS else dispatch
-        if action in ("Start exercise", "File observation", "Import signed round"):
-            handler = training
-        return handler(db, seat, action, data) or {}
+        return command(db, seat, data)
+
+
+def command(db, seat, data):
+    action = data["action"]
+    handler = records if action in REPORT_ACTIONS else dispatch
+    if action in ("Start exercise", "File observation", "Import signed round"):
+        handler = training
+    return handler(db, seat, action, data) or {}
 
 
 class Handler(BaseHTTPRequestHandler):
