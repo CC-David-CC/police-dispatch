@@ -1,5 +1,5 @@
 -- Additive operations migration. Existing exercise and event history remain intact.
-SET LOCAL search_path TO police, pg_catalog;
+SET search_path TO police, pg_catalog;
 
 CREATE TABLE unit_update_receipt (
     exercise uuid NOT NULL,
