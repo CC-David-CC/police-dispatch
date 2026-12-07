@@ -15,11 +15,12 @@ WHERE a.subject=%s
 
 def operate_account(subject, operation, request):
     admin = subject in os.environ.get("POLICE_AGENCY_ADMINS", "").split() and bool(subject)
+    training_admin = bool(subject) and subject in os.environ.get("POLICE_TRAINING_ADMINS", "").split()
     with connection() as db:
         if operation == "admin-status":
-            return {"admin": admin}
+            return {"admin": admin or training_admin, "trainingOnly": training_admin and not admin}
         if operation == "provision":
-            if not admin:
+            if not admin and not (training_admin and request.get("roster", {}).get("mode") == "training"):
                 raise PermissionError("Agency administrator required.")
             from provision import provision
             return {"exercise": provision(db, request["roster"])}
