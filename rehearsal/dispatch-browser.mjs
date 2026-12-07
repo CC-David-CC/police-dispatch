@@ -7,6 +7,8 @@ const accounts = JSON.parse(await readFile(process.env.POLICE_ACCOUNTS, "utf8"))
 const {browser, open, button, launch} = await import(process.env.WEBOS_BROWSER_HELPERS
   ? pathToFileURL(process.env.WEBOS_BROWSER_HELPERS) : "./browser.mjs");
 const agency = process.env.POLICE_BROWSER_AGENCY;
+const tag = Date.now().toString(36);
+const bicycle = "Library bicycle " + tag, noise = "Library noise " + tag, umbrella = "Found umbrella " + tag;
 const exe = await browser();
 const workspace = ".window.focused .police-workspace ";
 const problems = [];
@@ -50,7 +52,7 @@ async function desk(account, actor, role) {
     document.querySelector("button.account")?.ariaLabel?.startsWith("Session: "));
   await launch(page, "Public Safety", "Police Dispatch");
   await button(page, agency + " · " + actor + " · " + role, workspace);
-  await button(page, "Start shift", workspace);
+  if (await page.$(workspace + '[data-op="start-shift"]')) await button(page, "Start shift", workspace);
   await contains(page, workspace + "header", actor);
   return page;
 }
@@ -58,12 +60,12 @@ try {
   const a = await desk("dispatcher", "Desk A", "dispatcher");
   const b = await desk("relief", "Desk B", "dispatcher");
   const field = await desk("officer", "Officer A", "officer");
-  await submit(a,"Open call",{title:"Library bicycle",location:"North rack"});
+  await submit(a,"Open call",{title:bicycle,location:"North rack"});
   await contains(a,workspace + 'output',"Open call saved");
-  await submit(b,"Open call",{title:"Library noise",location:"Reading room"});
+  await submit(b,"Open call",{title:noise,location:"Reading room"});
   await contains(b,workspace + 'output',"Open call saved");
   await button(a,"Refresh",workspace);
-  await selectCall(a,"Library bicycle");
+  await selectCall(a,bicycle);
   const staleForm = await fill(b,"Assign",{unit:"Campus A"});
   await staleForm.$eval("select", (el) => el.dispatchEvent(new Event("input",{bubbles:true})));
   await submit(a,"Assign",{unit:"Campus A"});
@@ -71,8 +73,8 @@ try {
   await (await staleForm.$("button")).click();
   await contains(b,workspace + 'output',"already assigned");
   await button(field,"Refresh",workspace);
-  await selectCall(field,"Library bicycle");
-  assert(!await field.$eval(workspace + "article", (node) => node.textContent.includes("Library noise")));
+  await selectCall(field,bicycle);
+  assert(!await field.$eval(workspace + "article", (node, title) => node.textContent.includes(title), noise));
   await field.setOfflineMode(true);
   await submit(field,"Unit status",{state:"Acknowledged"});
   await contains(field,workspace + ".police-outbox","Acknowledged");
@@ -84,7 +86,7 @@ try {
     {}, workspace);
   assert.equal(await field.$(workspace + ".police-outbox"),null);
 
-  await submit(field,"Open field incident",{title:"Found umbrella",location:"West desk",detail:"Claim ticket recorded"});
+  await submit(field,"Open field incident",{title:umbrella,location:"West desk",detail:"Claim ticket recorded"});
   await contains(field,workspace + "output","Open field incident saved");
   await submit(field,"Field update",{detail:"Stored with lost property"});
   await contains(field,workspace + "output","Field update saved");
@@ -97,11 +99,23 @@ try {
   await submit(b,"Accept shift handover",{});
   await contains(b,workspace + "output","Accept shift handover saved");
   await contains(b,workspace + "article","Accepted");
-  await contains(b,workspace + "article","Found umbrella");
+  await contains(b,workspace + "article",umbrella);
   await b.screenshot({path: process.env.POLICE_HANDOVER_SCREENSHOT ?? "dispatch-handover.png"});
+  await selectCall(field,bicycle);
+  await field.setOfflineMode(true);
+  await submit(field,"Unit status",{state:"Arrived"});
+  await contains(field,workspace + ".police-outbox","Arrived");
+  await view(a,"board");
+  await selectCall(a,bicycle);
+  await submit(a,"Unit status",{state:"Cleared"});
+  await contains(a,workspace + 'output',"Unit update confirmed");
+  await field.setOfflineMode(false);
+  await contains(field,workspace + ".police-outbox","is now Cleared");
+  await button(field,"Dismiss queued update",workspace);
+  assert.equal(await field.$(workspace + ".police-outbox"),null);
   await button(field,"End shift",workspace);
   await button(field,"Start shift",workspace);
   assert.deepEqual(problems,[]);
-  console.log(JSON.stringify({namedDesks:true,assignmentConflict:true,officerCallScope:true,offlineRetried:true,
+  console.log(JSON.stringify({namedDesks:true,assignmentConflict:true,officerCallScope:true,offlineRetried:true,offlineConflictReviewed:true,
     fieldIncident:true,handoverAccepted:true,shiftEndedAndReopened:true},null,2));
 } finally { await exe.close(); }
