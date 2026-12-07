@@ -531,7 +531,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     }
   });
   async function retryWhenOnline() {
-    if (busy || !navigator.onLine || !desk?.onDuty || !outbox.some((entry) => !entry.conflict)) return false;
+    if (busy || dirty || !navigator.onLine || !desk?.onDuty || !outbox.some((entry) => !entry.conflict)) return false;
     setBusy(true);
     try { await refreshQueued(); }
     catch (error) { status.textContent = error.message; }
