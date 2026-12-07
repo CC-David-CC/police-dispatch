@@ -530,13 +530,15 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       setBusy(false);
     }
   });
-  window.addEventListener("online", async () => {
-    if (busy || !desk?.onDuty || !outbox.length) return;
+  async function retryWhenOnline() {
+    if (busy || !navigator.onLine || !desk?.onDuty || !outbox.some((entry) => !entry.conflict)) return false;
     setBusy(true);
     try { await refreshQueued(); }
     catch (error) { status.textContent = error.message; }
     finally { setBusy(false); }
-  }, {signal: controller.signal});
+    return true;
+  }
+  window.addEventListener("online", retryWhenOnline, {signal: controller.signal});
   draw();
   const timer = setInterval(async () => {
     if (host.session()?.public?.sub !== owner) {
@@ -550,6 +552,8 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       clearInterval(timer);
       return;
     }
+    // A reconnect can arrive while the outbound request is still settling.
+    if (await retryWhenOnline()) return;
     if (
       !state ||
       busy ||

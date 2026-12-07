@@ -124,6 +124,7 @@ try {
   await selectCall(a,bicycle);
   await submit(a,"Unit status",{state:"Cleared"});
   await contains(a,workspace + 'output',"Unit update confirmed");
+  await field.bringToFront();
   await field.setOfflineMode(false);
   await contains(field,workspace + ".police-outbox","is now Cleared");
   await button(field,"Dismiss queued update",workspace);
