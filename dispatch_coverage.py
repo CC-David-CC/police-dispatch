@@ -42,7 +42,7 @@ def next_duty(rows, actor, at):
     return following[0]
 
 
-def offer_at_shift_end(db,seat,shift):
+def offer_at_shift_end(db,seat,shift,*,incoming=None,at=None):
     from dispatch import shift_handover
     agency, actor = seat["exercise"],seat["actor"]
     if not db.execute("SELECT 1 FROM coverage_board WHERE exercise=%s",(agency,)).fetchone():
@@ -57,10 +57,27 @@ def offer_at_shift_end(db,seat,shift):
     rows=db.execute("SELECT * FROM published_dispatch_duties(%s,%s)",(agency,shift["started"])).fetchall()
     successor=next_duty(rows,actor,shift["started"])
     if not successor: return
+    if incoming is not None and (successor["actor"]!=incoming or not successor["starts"]<=at<successor["ends"]):
+        return
     offer=shift_handover(db,seat,"Send shift handover",dict(recipient=successor["actor"],note="Review open incidents from the outgoing shift."))
     db.execute("""INSERT INTO scheduled_relief(exercise,handover,shift,board,slot,expected_start,version)
         VALUES (%s,%s,%s,%s,%s,%s,%s)""",(agency,int(offer["id"]),shift["id"],successor["board"],
               successor["slot"],successor["starts"],successor["version"]))
+
+
+def offer_on_arrival(db,seat):
+    """Offer incidents to the scheduled relief even if the previous desk is still signed in."""
+    agency = seat["exercise"]
+    if not db.execute("SELECT 1 FROM coverage_board WHERE exercise=%s",(agency,)).fetchone():
+        return
+    now = db.execute("SELECT clock_timestamp() AS instant").fetchone()["instant"]
+    shifts = db.execute("""SELECT DISTINCT d.id,d.actor,d.started FROM duty_shift d
+        JOIN incident_responsibility r ON (r.exercise,r.actor)=(d.exercise,d.actor)
+        WHERE d.exercise=%s AND d.ended IS NULL AND d.actor<>%s AND NOT EXISTS
+        (SELECT FROM event e WHERE (e.exercise,e.call)=(r.exercise,r.id) AND e.kind='Closed')""",
+        (agency,seat["actor"])).fetchall()
+    for shift in shifts:
+        offer_at_shift_end(db,dict(seat,actor=shift["actor"]),shift,incoming=seat["actor"],at=now)
 
 
 def resolve_offer(db, agency, handover):

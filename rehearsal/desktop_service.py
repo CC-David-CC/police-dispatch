@@ -38,7 +38,7 @@ class TrainingGateway(FileGateway):
             async with asyncio.timeout(5):
                 data = await request.json()
             if not isinstance(data, dict) or data.get("operation") not in (
-                "destinations", "submit", "receipt", "follow-up", "review"
+                "destinations", "places", "submit", "receipt", "follow-up", "review"
             ):
                 raise ValueError("Unsupported guest operation.")
             def execute():

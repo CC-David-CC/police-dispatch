@@ -60,6 +60,8 @@ def state(db, seat):
                  WHERE a.exercise=%s AND u.officer=%s
                 UNION SELECT call FROM event WHERE exercise=%s AND actor=%s AND kind='Field initiated'
                 """, (ex, seat["actor"], ex, seat["actor"]))}
+            result["places"] = db.execute("SELECT * FROM portal.incident_place WHERE exercise=%s AND call=ANY(%s::int[]) ORDER BY call,intake",
+                                          (ex,list(calls))).fetchall()
             result["calls"] = [c for c in result["calls"] if c["id"] in calls]
             result["units"] = [u for u in result["units"] if u["officer"] == seat["actor"]]
             for key in ("assignments", "timeline"):

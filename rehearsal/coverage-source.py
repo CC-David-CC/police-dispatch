@@ -11,7 +11,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from dispatch import dispatch,shift_handover
-from dispatch_coverage import next_duty,offer_at_shift_end,resolve_offer
+from dispatch_coverage import next_duty,offer_at_shift_end,offer_on_arrival,resolve_offer
 
 with psycopg.connect(os.environ["COVERAGE_TEST_DSN"],row_factory=dict_row,options="-c search_path=police,pg_catalog") as db:
     dbname=db.execute("SELECT current_database() AS name").fetchone()["name"]
@@ -78,6 +78,19 @@ with psycopg.connect(os.environ["COVERAGE_TEST_DSN"],row_factory=dict_row,option
     assert next_duty(duties,"First",at)["actor"]=="Relief"
     seat=dict(exercise=agency,actor="First",role="dispatcher",mode="training")
     dispatch(db,seat,"Open call",{"title":"Store delivery","location":"Reception"})
+    # Starting the due relief desk must work even when the outgoing dispatcher forgot to sign off.
+    db.execute("SAVEPOINT arrival")
+    db.execute("INSERT INTO duty_shift(exercise,actor) VALUES(%s,'Relief')",(agency,))
+    offer_on_arrival(db,dict(seat,actor="Alternate"))
+    assert not db.execute("SELECT FROM scheduled_relief WHERE shift=%s",(shift["id"],)).fetchone()
+    offer_on_arrival(db,dict(seat,actor="Relief"))
+    offer_on_arrival(db,dict(seat,actor="Relief"))
+    arrival=db.execute("SELECT handover FROM scheduled_relief WHERE shift=%s",(shift["id"],)).fetchall()
+    assert len(arrival)==1
+    assert db.execute("SELECT actor FROM incident_responsibility WHERE exercise=%s",(agency,)).fetchone()["actor"]=="First"
+    shift_handover(db,dict(seat,actor="Relief"),"Accept shift handover",dict(handover=str(arrival[0]["handover"])))
+    assert db.execute("SELECT actor FROM incident_responsibility WHERE exercise=%s",(agency,)).fetchone()["actor"]=="Relief"
+    db.execute("ROLLBACK TO SAVEPOINT arrival")
     offer_at_shift_end(db,seat,shift)
     offer=db.execute("SELECT handover FROM scheduled_relief WHERE shift=%s",(shift["id"],)).fetchone()["handover"]
     assert resolve_offer(db,agency,offer)["actor"]=="Relief"
@@ -102,4 +115,4 @@ with psycopg.connect(os.environ["COVERAGE_TEST_DSN"],row_factory=dict_row,option
     assert accepted==shift_handover(db,dict(seat,actor="Alternate"),"Accept shift handover",dict(handover=str(offer)))
     assert db.execute("SELECT actor FROM incident_responsibility WHERE exercise=%s",(agency,)).fetchone()["actor"]=="Alternate"
     db.rollback()
-print("PASS native Shifts edition, published coverage, automatic relief offer, ambiguous-slot fallback no-show retaining responsibility, revised slot, denied former recipient and checked-in relief accepting once.")
+print("PASS native Shifts edition, published coverage, automatic relief on departure or arrival without sign-off, ambiguous-slot fallback no-show retaining responsibility, revised slot, denied former recipient and checked-in relief accepting once.")

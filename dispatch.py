@@ -73,9 +73,13 @@ def dispatch_state(db, seat):
         (ex,),
     ).fetchall()
     ownership = db.execute("SELECT * FROM incident_responsibility WHERE exercise=%s ORDER BY id",(ex,)).fetchall()
+    place_offers = db.execute("""SELECT o.id,o.label,o.latitude,o.longitude,o.revision FROM portal.place_offer o
+        LEFT JOIN portal.place_decision d ON (d.exercise,d.offer)=(o.exercise,o.id)
+        WHERE o.exercise=%s AND d.offer IS NULL ORDER BY o.offered_at""",(ex,)).fetchall()
+    places = db.execute("SELECT * FROM portal.incident_place WHERE exercise=%s ORDER BY call,intake",(ex,)).fetchall()
     from dispatch_coverage import published
     schedule = published(db,ex) if db.execute("SELECT to_regprocedure('police.published_dispatch_duties(uuid,timestamptz)') AS fn").fetchone()["fn"] else []
-    return {"owners":ownership,"coverage":schedule,"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],
+    return {"placeOffers":place_offers,"places":places,"owners":ownership,"coverage":schedule,"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],
             "intakes": intakes}
 
 
@@ -277,6 +281,17 @@ def dispatch(db, seat, action, data):
         event("Field update", field(data, "detail"))
         return {}
     require(role == "dispatcher", "Dispatcher seat required.")
+    if action == "Review mapped place":
+        require(seat.get("mode"),"Use a named dispatch desk.")
+        offer,decision=UUID(field(data,"offer",36)),field(data,"decision",12)
+        require(decision in ("Publish","Decline"),"Choose a location decision.")
+        require(db.execute("SELECT 1 FROM portal.place_offer WHERE exercise=%s AND id=%s",(ex,offer)).fetchone(),
+                "Choose a store offered to this agency.")
+        db.execute("INSERT INTO portal.place_decision(exercise,offer,accepted,reviewer) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                   (ex,offer,decision=="Publish",actor))
+        require(db.execute("SELECT 1 FROM portal.place_decision WHERE (exercise,offer,accepted,reviewer)=(%s,%s,%s,%s)",
+                           (ex,offer,decision=="Publish",actor)).fetchone(),"A dispatcher has already reviewed this location.")
+        return {}
     if action == "Review intake":
         require(seat.get("mode"), "Named dispatcher desk required.")
         return review_intake(db, seat, data)

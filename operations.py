@@ -44,6 +44,9 @@ def operate_account(subject, operation, request):
         if operation == "start-shift":
             if not seat["onDuty"]:
                 db.execute("INSERT INTO duty_shift(exercise,actor) VALUES (%s,%s)", (exercise,seat["actor"]))
+            if seat["role"]=="dispatcher":
+                from dispatch_coverage import offer_on_arrival
+                offer_on_arrival(db,seat)
             return {"onDuty": True}
         if operation == "end-shift":
             if seat["role"]=="dispatcher" and seat["onDuty"]:
@@ -60,6 +63,9 @@ def operate_account(subject, operation, request):
         if operation != "desk-command" or not isinstance(data, dict):
             raise ValueError("Unknown desk operation.")
         if data.get("action") == "Read":
+            if seat["role"]=="dispatcher":
+                from dispatch_coverage import offer_on_arrival
+                offer_on_arrival(db,seat)
             return {**state(db, seat), "sharedDesk": False}
         if data.get("action") in ("Start exercise","File observation","Enter desk"):
             raise PermissionError("This action requires a legacy training seat.")

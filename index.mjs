@@ -46,7 +46,10 @@ function operationalDispatch(s, nav) {
   };
   const locationFor = (call) => (events.get(call) ?? []).findLast((event) => event.kind === "Location")?.detail;
   const openCalls = s.calls.filter((call) => !status(call.id));
-  if (tab === "intake") return header + renderIntake(s);
+  if (tab === "intake") return header + (s.placeOffers || []).map(place =>
+    '<article class="police-card"><h3>'+esc(place.label)+'</h3><p>'+esc(place.latitude+', '+place.longitude+' · '+place.revision)+'</p>'+
+    form("Review mapped place",hidden("offer",place.id)+choose("Public location decision","decision",
+      [["Publish","Publish for residents"],["Decline","Decline location"]]),"Save location decision")+'</article>').join("") + renderIntake(s);
   if (tab === "handovers") {
     const recipients = (s.handoverRecipients ?? []).map((name) => [name, name]);
     const history = (s.handovers ?? []).map((handover) => {
@@ -106,6 +109,7 @@ function operationalDispatch(s, nav) {
   html += '<section data-navigation>' + choose("Selected call", "call", s.calls.map((row) => [row.id, "#" + row.id + " " + row.title]), call.id) +
     "</section>" + table(["Time", "Actor", "Action", "Detail", "Caller"],
       (events.get(call.id) ?? []).map((e) => [e.at, e.actor, e.kind, e.detail, e.caller]));
+  for (const p of (s.places || []).filter(p=>p.call===call.id)) html += '<p>Reported mapped place · '+esc(p.label+' · '+p.latitude+', '+p.longitude+' · '+p.revision)+'</p>';
   if (field) html += '<button type="button" data-op="navigate" data-app="police-records" data-field="call" data-id="' +
     esc(call.id) + '">Open call in Records</button>';
   if (status(call.id)) return html;
