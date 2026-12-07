@@ -1,3 +1,4 @@
 GRANT SELECT ON police.agency,police.staff_account,police.duty_shift TO :"police_role";
 GRANT INSERT (exercise,actor),UPDATE (ended) ON police.duty_shift TO :"police_role";
 GRANT USAGE ON SEQUENCE police.duty_shift_id_seq TO :"police_role";
+GRANT INSERT ON police.agency,police.staff_account TO :"police_role";

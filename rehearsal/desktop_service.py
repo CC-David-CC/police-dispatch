@@ -1,5 +1,7 @@
 """Run the normal WebOS staging server with signed training-desk admission."""
 
+import asyncio
+import time
 import json
 import runpy
 import sys
@@ -11,6 +13,46 @@ from aiohttp import web
 
 
 class TrainingGateway(FileGateway):
+    async def handle(self, request):
+        if request.raw_path != "/gateway/public-safety-portal":
+            return await super().handle(request)
+        if request.method != "POST":
+            raise web.HTTPMethodNotAllowed(request.method, ["POST"])
+        if (request.headers.getall("Origin", []) != [self.gate.origin]
+                or request.headers.getall("Host", []) != [self.host]):
+            raise web.HTTPForbidden()
+        if (request.content_type != "application/json" or request.headers.get("Content-Encoding")
+                or not 0 < (request.content_length or 0) <= 3 * 1024 * 1024):
+            raise web.HTTPBadRequest(text="Expected a bounded JSON request.")
+        # A guest directory and receipt endpoint has its own anonymous request budget.
+        minute = int(time.monotonic()) // 60
+        if getattr(self, "guest_minute", None) != minute:
+            self.guest_minute, self.guest_count = minute, 0
+        self.guest_count += 1
+        if self.guest_count > 240:
+            raise web.HTTPTooManyRequests()
+        from portal import portal
+        from service import connection
+        import psycopg
+        try:
+            async with asyncio.timeout(5):
+                data = await request.json()
+            if not isinstance(data, dict) or data.get("operation") not in (
+                "destinations", "submit", "receipt", "follow-up", "review"
+            ):
+                raise ValueError("Unsupported guest operation.")
+            def execute():
+                with connection() as db:
+                    return portal(db, None, data["operation"], data)
+            value = await asyncio.to_thread(execute)
+            return self._response(json.loads(json.dumps(value, default=str)))
+        except PermissionError:
+            return self._response({"error": "Receipt unavailable."}, status=403)
+        except (ValueError, KeyError, TypeError, psycopg.DataError):
+            return self._response({"error": "Invalid portal request."}, status=400)
+        except psycopg.IntegrityError:
+            return self._response({"error": "Conflicting request."}, status=409)
+
     def _dispatch(self, principal, request):
         resource = request.get("resource")
         if resource in ("police-operations", "public-safety-portal"):

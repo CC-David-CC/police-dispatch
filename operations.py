@@ -1,4 +1,5 @@
 """Resolve every operational command against the signed WebOS account."""
+import os
 from uuid import UUID
 from service import connection, state, command
 
@@ -13,7 +14,15 @@ WHERE a.subject=%s
 
 
 def operate_account(subject, operation, request):
+    admin = subject in os.environ.get("POLICE_AGENCY_ADMINS", "").split() and bool(subject)
     with connection() as db:
+        if operation == "admin-status":
+            return {"admin": admin}
+        if operation == "provision":
+            if not admin:
+                raise PermissionError("Agency administrator required.")
+            from provision import provision
+            return {"exercise": provision(db, request["roster"])}
         if operation == "desks":
             return {"desks": db.execute(DESKS + " ORDER BY e.name,a.actor", (subject,)).fetchall()}
         exercise = str(UUID(str(request.get("exercise"))))

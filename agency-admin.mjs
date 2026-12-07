@@ -1,0 +1,55 @@
+export function agencyAdmin(host) {
+  const element = document.createElement("section");
+  element.hidden = true;
+  const ready = (async () => {
+    if (host.session()?.public?.kind !== "registered") return;
+    const ctx = await host.storage.accountFileContext();
+    const request = (op, data = {}) => {
+      if (!ctx.valid()) throw Error("Reopen Dispatch with your current account.");
+      return ctx.files.request(op, {resource: "police-operations", ...data});
+    };
+    if (!(await request("admin-status")).admin || !ctx.valid()) return;
+    element.hidden = false;
+    element.innerHTML = `<details><summary>Provision an agency</summary><form>
+      <label>Agency name<input name="name" required maxlength="120"></label>
+      <label>Service area<input name="profile" required maxlength="120"></label>
+      <label>Environment<select name="mode"><option>training</option><option>operational</option></select></label>
+      <fieldset><legend>Staff</legend></fieldset><button type="button" data-add="staff">Add staff member</button>
+      <fieldset><legend>Units</legend></fieldset><button type="button" data-add="units">Add unit</button>
+      <button>Create agency</button><output></output></form></details>`;
+    const form = element.querySelector("form");
+    const add = (kind) => {
+      const row = document.createElement("div");
+      row.dataset.kind = kind;
+      row.innerHTML = kind === "staff" ?
+        '<label>WebOS account ID<input name="subject" required></label><label>Staff name<input name="actor" required></label><label>Role<select name="role"><option>dispatcher</option><option>officer</option><option>supervisor</option><option>clerk</option><option>guard</option></select></label>' :
+        '<label>Unit name<input name="name" required></label><label>Assigned officer name<input name="officer" required></label>';
+      const remove = document.createElement("button");
+      remove.type = "button"; remove.textContent = "Remove";
+      remove.onclick = () => row.remove();
+      row.append(remove);
+      form.querySelectorAll("fieldset")[kind === "staff" ? 0 : 1].append(row);
+    };
+    add("staff");
+    for (const b of form.querySelectorAll("[data-add]")) b.onclick = () => add(b.dataset.add);
+    let exercise = crypto.randomUUID();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = event.submitter;
+      if (submit) submit.disabled = true;
+      const roster = {exercise};
+      for (const k of ["name","profile","mode"]) roster[k] = form.querySelector('[name="'+k+'"]').value;
+      for (const kind of ["staff","units"]) roster[kind] = Array.from(form.querySelectorAll('[data-kind="'+kind+'"]'), row =>
+        Object.fromEntries(Array.from(row.querySelectorAll("[name]"), el => [el.name,el.value])));
+      try {
+        const res = await request("provision",{roster});
+        if (res.error) throw Error(res.error);
+        form.querySelector("output").textContent = "Created agency " + res.exercise;
+        exercise = crypto.randomUUID();
+        form.reset();
+      } catch (e) { form.querySelector("output").textContent = e.message; }
+      finally { if (submit) submit.disabled = false; }
+    };
+  })().catch(() => {});
+  return {element,ready};
+}

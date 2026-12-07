@@ -7,22 +7,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg
 from psycopg.rows import dict_row
 from dispatch import dispatch
-from records import records
+from records import records, records_state, RECORD_ACTIONS
 from training import training
 from rehearsal.local_desks import desk_code
-
-REPORT_ACTIONS = {
-    "Start report",
-    "Draft",
-    "Submitted",
-    "Returned",
-    "Approved",
-    "Supplement",
-    "Party",
-    "Property",
-    "Release",
-}
-
 
 def connection():
     return psycopg.connect(
@@ -57,27 +44,7 @@ def state(db, seat):
             "SELECT to_regprocedure('police_rehearsal.observe(text,text)') AS fn"
         ).fetchone()["fn"]
     )
-    if seat["role"] in ("officer", "supervisor", "clerk", "instructor"):
-        for key, table, order in [
-            ("reports", "report", "id"),
-            ("versions", "revision", "report,number"),
-            ("parties", "party", "name"),
-            ("items", "property", "description"),
-            ("releases", "release", "at"),
-        ]:
-            result[key] = rows(
-                f"SELECT * FROM {table} WHERE exercise=%s ORDER BY {order}"
-            )
-        result["photos"] = rows(
-            "SELECT report,id,filename,original FROM case_photo WHERE exercise=%s ORDER BY id"
-        )
-        result["releasePhotos"] = rows(
-            "SELECT report,release,photo FROM release_photo WHERE exercise=%s ORDER BY report,release,photo"
-        )
-    else:
-        result["reports"] = rows(
-            "SELECT id,call FROM report WHERE exercise=%s AND call IS NOT NULL ORDER BY id"
-        )
+    result.update(records_state(db, seat))
     if "mode" in seat:
         from dispatch import dispatch_state
         result.update(dispatch_state(db, seat))
@@ -132,7 +99,7 @@ def operate(token, data):
 
 def command(db, seat, data):
     action = data["action"]
-    handler = records if action in REPORT_ACTIONS else dispatch
+    handler = records if action in RECORD_ACTIONS else dispatch
     if action in ("Start exercise", "File observation", "Import signed round"):
         handler = training
     return handler(db, seat, action, data) or {}
