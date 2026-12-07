@@ -90,4 +90,19 @@ with psycopg.connect(os.environ["POLICE_DSN"], row_factory=dict_row,
         assert reviewed_intake["attachments"][0]["filename"] == "diagram.png"
         assert "content" not in reviewed_intake["attachments"][0]
         assert updated["handovers"][0]["open_calls"][0]["location"] == "North rack"
+        for outcome, linked_call in (("duplicate", accepted["id"]), ("dismissed", None)):
+            submission = db.execute(
+                """INSERT INTO intake(exercise,title,location,statement,source,mutation,payload_sha256)
+                   VALUES (%s,'Fictional follow-on','Library','A repeated note','training',%s,%s)
+                   RETURNING id""",
+                (agency, uuid4(), bytes(32)),
+            ).fetchone()["id"]
+            result = act("Desk A", "Review intake", intake=str(submission), outcome=outcome,
+                         resolution="Recorded disposition.", call=linked_call)
+            assert result["id"] == linked_call
+            row = db.execute(
+                "SELECT disposition,call FROM intake_review WHERE (exercise,intake)=(%s,%s)",
+                (agency, submission),
+            ).fetchone()
+            assert row == {"disposition": outcome, "call": linked_call}
         print("Passed field, concurrent assignment conflict, idempotent status replay, handover and intake checks.")
