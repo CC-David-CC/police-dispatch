@@ -64,6 +64,13 @@ class TrainingGateway(FileGateway):
                     from operations import operate_account
                     result = operate_account(principal.sub, request.get("operation"), request)
                 else:
+                    attachment = request.get("attachment")
+                    if isinstance(attachment, dict) and attachment.get("sourcePath"):
+                        if principal.kind != "registered":
+                            raise PermissionError("Sign in to attach a Files revision.")
+                        snapshot = self.store.read(principal, attachment["sourcePath"], maximum_bytes=2*1024*1024)
+                        if snapshot["sha256"] != attachment.get("sourceSha256") or snapshot["sha256"] != attachment.get("sha256"):
+                            raise ValueError("The selected Files revision changed. Select it again.")
                     from portal import portal
                     from service import connection
                     with connection() as db:
