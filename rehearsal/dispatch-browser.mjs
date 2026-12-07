@@ -13,7 +13,12 @@ const exe = await browser();
 const workspace = ".window.focused .police-workspace ";
 const problems = [];
 function formSelector(action) { return workspace + 'form[data-action="' + action + '"]'; }
+async function idle(page) {
+  await page.waitForFunction((scope) => document.querySelector(scope)?.getAttribute("aria-busy") !== "true",
+    {}, workspace.trim());
+}
 async function fill(page, action, values) {
+  await idle(page);
   const form = await page.waitForSelector(formSelector(action));
   for (const [name, value] of Object.entries(values)) {
     const control = await form.$('[name="' + name + '"]');
@@ -25,7 +30,8 @@ async function fill(page, action, values) {
 }
 async function submit(page, action, values) {
   await page.bringToFront();
-  await (await (await fill(page,action,values)).$("button")).click();
+  const form = await fill(page,action,values);
+  await form.evaluate((element) => element.requestSubmit());
 }
 async function contains(page, selector, text) {
   try {
@@ -38,6 +44,7 @@ async function contains(page, selector, text) {
 }
 async function view(page, name) { await page.select(workspace + 'select[name="tab"]', name); }
 async function selectCall(page, title) {
+  await idle(page);
   const selector = workspace + '[data-navigation] select[name="call"]';
   await page.waitForSelector(selector);
   const id = await page.$eval(selector, (select, title) =>
@@ -78,7 +85,7 @@ try {
   await staleForm.$eval("select", (el) => el.dispatchEvent(new Event("input",{bubbles:true})));
   await submit(a,"Assign",{unit:"Campus A"});
   await contains(a,workspace + 'output',"Assign saved");
-  await (await staleForm.$("button")).click();
+  await staleForm.evaluate((element) => element.requestSubmit());
   await contains(b,workspace + 'output',"already assigned");
   await button(field,"Refresh",workspace);
   await selectCall(field,bicycle);

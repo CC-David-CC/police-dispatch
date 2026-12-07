@@ -88,6 +88,10 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     generation = 0;
   const owner = host.session()?.public?.sub;
   const selection = {};
+  function setBusy(value) {
+    busy = value;
+    root.setAttribute("aria-busy", String(value));
+  }
   const registered = host.session()?.public?.kind === "registered";
   const office = defaultRole === "officer";
   const allowedRoles = office ? ["officer", "supervisor", "clerk"] : ["dispatcher", "officer", "guard"];
@@ -200,6 +204,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     return applied;
   }
   async function refreshQueued() {
+    if (!desk?.onDuty || !readOutbox().length) return;
     if (await syncOutbox()) {
       await refresh();
       if (!outbox.length) status.textContent = "Unit update confirmed.";
@@ -339,7 +344,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     if (busy || !op) return;
     try {
       if (["named-desk", "start-shift", "end-shift", "desk-list", "retry-updates", "dismiss-update"].includes(op)) {
-        busy = true;
+        setBusy(true);
         try {
           switch (op) {
             case "named-desk": await selectDesk(button.dataset.exercise); break;
@@ -358,17 +363,17 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
               await refresh();
               break;
           }
-        } finally { busy = false; }
+        } finally { setBusy(false); }
         return;
       }
       if (op === "desk") {
-        busy = true;
+        setBusy(true);
         try {
           showTraining = true;
           await enterDesk(button.dataset.role);
           status.textContent = "";
         } finally {
-          busy = false;
+          setBusy(false);
         }
       }
       if (op === "leave") {
@@ -381,13 +386,13 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
         );
       }
       if (op === "refresh") {
-        busy = true;
+        setBusy(true);
         generation++;
         try {
           await refresh();
           dirty = false;
           if (desk) await refreshQueued();
-        } finally { busy = false; }
+        } finally { setBusy(false); }
       }
       if (op === "officer-report") {
         const grant = await api({ action: "Enter desk", role: "officer" });
@@ -470,7 +475,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       action = e.target.dataset.action;
     if (["Release", "Prepare resident release"].includes(action))
       data.photos = new FormData(e.target).getAll("photos");
-    busy = true;
+    setBusy(true);
     generation++;
     status.textContent = "Saving…";
     try {
@@ -522,15 +527,15 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     } catch (err) {
       status.textContent = err.message;
     } finally {
-      busy = false;
+      setBusy(false);
     }
   });
   window.addEventListener("online", async () => {
     if (busy || !desk?.onDuty || !outbox.length) return;
-    busy = true;
+    setBusy(true);
     try { await refreshQueued(); }
     catch (error) { status.textContent = error.message; }
-    finally { busy = false; }
+    finally { setBusy(false); }
   }, {signal: controller.signal});
   draw();
   const timer = setInterval(async () => {
