@@ -50,6 +50,9 @@ def state(db, seat):
         result.update(dispatch_state(db, seat))
         result["mode"] = seat["mode"]
         result["agency"] = str(ex)
+        if seat["role"] == "guard":
+            for key in ("assignments", "timeline", "sources", "calls", "units", "reports"):
+                result[key] = []
         if seat["role"] == "officer":
             calls = {row["id"] for row in db.execute("""
                 SELECT call AS id FROM assignment a JOIN unit u
