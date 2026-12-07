@@ -114,11 +114,13 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     try {
       const saved = JSON.parse(sessionStorage.getItem(outboxKey()) ?? "[]");
       if (!Array.isArray(saved)) return [];
-      return saved.slice(0, 30).filter(({command} = {}) =>
-        command?.action === "Unit status" && Number.isSafeInteger(command.call) && command.call > 0 &&
-        typeof command.unit === "string" && /^[0-9a-f-]{36}$/i.test(command.mutation) &&
-        ["Assigned", "Acknowledged", "Arrived"].includes(command.expectedState) &&
-        ["Acknowledged", "Arrived", "Cleared"].includes(command.state));
+      return saved.slice(0, 30).filter((item) => {
+        const command = item?.command;
+        return command?.action === "Unit status" && Number.isSafeInteger(command.call) && command.call > 0 &&
+          typeof command.unit === "string" && /^[0-9a-f-]{36}$/i.test(command.mutation) &&
+          ["Assigned", "Acknowledged", "Arrived"].includes(command.expectedState) &&
+          ["Acknowledged", "Arrived", "Cleared"].includes(command.state);
+      });
     } catch {
       return [];
     }
@@ -276,6 +278,12 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   }
   function draw() {
     if (closed) return;
+    if (host.session()?.public?.sub !== owner) {
+      bar.textContent = office ? "Police Records" : "Police Dispatch";
+      status.textContent = "";
+      content.textContent = "The WebOS account changed. Reopen this app.";
+      return;
+    }
     bar.textContent = state ? [state.exercise.profile, state.exercise.name, state.actor, state.role,
       state.mode === "operational" ? "Operational" : "Training"].join(" · ")
       : desk ? [desk.profile, desk.name, desk.actor, desk.role].join(" · ") : office ? "Police Records" : "Police Dispatch";
@@ -529,7 +537,9 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       state = null;
       code = "";
       desk = null;
+      desks = [];
       outbox = [];
+      for (const field of Object.keys(selection)) delete selection[field];
       draw();
       clearInterval(timer);
       return;
