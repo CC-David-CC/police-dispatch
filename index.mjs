@@ -113,8 +113,14 @@ function renderIntake(s) {
       '<label>Review note<input required maxlength="500" name="resolution"></label>', label);
     const choices = s.calls.map((call) => [call.id, "#" + call.id + " " + call.title]);
     return '<article class="police-card"><h3>' + esc(intake.title) + "</h3><p>" +
-      esc([intake.display_label, intake.submitted_at, intake.location].join(" · ")) +
-      "</p><p>" + esc(intake.statement) + "</p><p>" + esc(intake.state) +
+      esc([intake.display_label, intake.submitted_at, intake.location, intake.source].join(" · ")) +
+      "</p><p>" + esc(intake.statement) + "</p>" +
+      (intake.followups?.length ? "<h4>Recent follow-ups</h4>" +
+        table(["Sent", "Message"], intake.followups.map((note) => [note.sent_at, note.body])) : "") +
+      (intake.attachments?.length ? "<h4>Attachments</h4>" +
+        table(["Filename", "Type", "Received", "SHA-256"],
+          intake.attachments.map((attachment) => [attachment.filename, attachment.mime, attachment.uploaded_at, attachment.sha256])) : "") +
+      "<p>" + esc(intake.state) +
       (intake.call ? " · Call #" + esc(intake.call) : "") + "</p>" +
       (intake.state === "received"
         ? receive("accepted", "Accept and open call") +

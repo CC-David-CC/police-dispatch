@@ -48,11 +48,23 @@ def dispatch_state(db, seat):
         (ex, seat["actor"]),
     ).fetchall()
     intakes = db.execute(
-        """SELECT i.id,i.call,i.display_label,i.submitted_at,i.title,i.location,i.statement,
-                  i.state,r.reviewed_by,r.reviewed_at,r.resolution
-           FROM intake i LEFT JOIN intake_review r ON (r.exercise,r.intake)=(i.exercise,i.id)
-           WHERE i.exercise=%s
-           ORDER BY (i.state='received') DESC,i.submitted_at DESC LIMIT 100""",
+        """WITH queue AS (
+               SELECT exercise,id,call,display_label,submitted_at,title,location,statement,source,state
+               FROM intake WHERE exercise=%s
+               ORDER BY (state='received') DESC,submitted_at DESC,id LIMIT 100
+           )
+           SELECT i.id,i.call,i.display_label,i.submitted_at,i.title,i.location,i.statement,i.source,
+                  i.state,r.reviewed_by,r.reviewed_at,r.resolution,
+                  coalesce((SELECT jsonb_agg(f ORDER BY f.sent_at,f.id) FROM
+                    (SELECT id,body,sent_at FROM portal.followup
+                     WHERE (exercise,intake)=(i.exercise,i.id) ORDER BY sent_at DESC,id DESC LIMIT 10) f
+                  ),'[]'::jsonb) AS followups,
+                  coalesce((SELECT jsonb_agg(a ORDER BY a.uploaded_at,a.id) FROM
+                    (SELECT id,filename,mime,encode(sha256,'hex') AS sha256,uploaded_at FROM portal.attachment
+                     WHERE (exercise,intake)=(i.exercise,i.id) ORDER BY uploaded_at DESC,id DESC LIMIT 20) a
+                  ),'[]'::jsonb) AS attachments
+           FROM queue i LEFT JOIN intake_review r ON (r.exercise,r.intake)=(i.exercise,i.id)
+           ORDER BY (i.state='received') DESC,i.submitted_at DESC,i.id""",
         (ex,),
     ).fetchall()
     return {"handovers": handovers, "handoverRecipients": [row["actor"] for row in targets],

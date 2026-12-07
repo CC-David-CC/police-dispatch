@@ -68,12 +68,26 @@ with psycopg.connect(os.environ["POLICE_DSN"], row_factory=dict_row,
                        'training',%s,%s) RETURNING id""",
             (agency, uuid4(), bytes(32)),
         ).fetchone()["id"]
+        db.execute(
+            """INSERT INTO portal.followup(exercise,intake,mutation,payload_sha256,body)
+               VALUES (%s,%s,%s,%s,'A blue umbrella')""",
+            (agency, intake, uuid4(), bytes(32)),
+        )
+        db.execute(
+            """INSERT INTO portal.attachment(exercise,intake,filename,mime,sha256,content)
+               VALUES (%s,%s,'diagram.png','image/png',%s,%s)""",
+            (agency, intake, bytes(32), b"synthetic fixture"),
+        )
         reviewed = dict(intake=str(intake), outcome="accepted", resolution="Triage accepted.")
         rejected(lambda: act("Officer A", "Review intake", **reviewed))
         accepted = act("Desk A", "Review intake", **reviewed)
         assert accepted["id"] == act("Desk A", "Review intake", **reviewed)["id"]
         assert act("Desk B", "Review intake", **reviewed)["conflict"]["currentState"] == "accepted"
         updated = dispatch_state(db, {"exercise": agency, "actor": "Desk A", "role": "dispatcher"})
-        assert updated["intakes"][0]["call"] == accepted["id"] and updated["intakes"][0]["reviewed_by"] == "Desk A"
+        reviewed_intake = updated["intakes"][0]
+        assert reviewed_intake["call"] == accepted["id"] and reviewed_intake["reviewed_by"] == "Desk A"
+        assert reviewed_intake["followups"][0]["body"] == "A blue umbrella"
+        assert reviewed_intake["attachments"][0]["filename"] == "diagram.png"
+        assert "content" not in reviewed_intake["attachments"][0]
         assert updated["handovers"][0]["open_calls"][0]["location"] == "North rack"
         print("Passed field, concurrent assignment conflict, idempotent status replay, handover and intake checks.")
