@@ -16,7 +16,11 @@
 .police-workspace article {
   max-width: 75rem;
   margin: auto;
+  overflow-wrap: anywhere;
 }
+.police-workspace article > code:not([hidden]) { display: block; margin-top: .5rem; }
+.police-workspace :is([data-op], details > summary) { min-height: 44px; box-sizing: border-box; }
+.police-workspace .police-desk-list li { min-width: 0; }
 .police-workspace nav,
 .police-workspace form,
 .police-workspace section {
@@ -41,9 +45,6 @@
   font: inherit;
   padding: 0.35rem 0.55rem;
   max-width: 100%;
-}
-.police-workspace button {
-  cursor: pointer;
 }
 .police-workspace table {
   width: 100%;
@@ -92,4 +93,36 @@
 }
 .police-workspace textarea {
   min-width: min(26rem, 70vw);
+}
+
+.police-workspace { color-scheme: light; }
+.police-workspace :is(input, select, textarea) {
+  background: white;
+  color: #162e3e;
+}
+.police-workspace button {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: min(44px, 100%);
+  overflow-wrap: anywhere;
+  border: 1px solid #24516a;
+  border-radius: .25rem;
+  background: #24516a;
+  color: white;
+  cursor: pointer;
+}
+.police-workspace button:not(:disabled):hover { background: #173d52; }
+.police-workspace button:disabled {
+  background: #e4e9ec;
+  color: #45565e;
+  border-color: #9caeb8;
+  cursor: default;
+}
+.police-workspace :is(button, summary, input, select, textarea):focus-visible {
+  outline: 3px solid #095b9e;
+  outline-offset: 2px;
+}
+.police-workspace [data-navigation] :is(input[type="search"], select) {
+  box-sizing: border-box;
+  min-height: 44px;
 }

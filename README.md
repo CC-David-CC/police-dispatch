@@ -1,5 +1,42 @@
 # WebOS Police Dispatch
 
+## Finding your desk
+
+Open **Apps → Public Safety → Police Dispatch**. Guests can open
+**Account options** to sign in, or choose **Public Safety Portal** for a
+community report or receipt. After signing in, reopen the app. Your
+agency administrator assigns access. **Retry** requests the desk list
+again after a failed lookup. If the list loads successfully but you have
+no assignments, check the signed-in account and use **Check again**
+after your administrator grants access.
+
+Choose a named desk under **My desks** and check its duty status.
+Training exercises are separate from your assignments. If you need to
+decide which account to give your administrator, **Show my WebOS account
+ID** reveals the ID only when requested. A failed lookup no longer sends
+you into a training seat. The shared workspace checks for unsaved edits
+before refreshing or changing selections.
+
+## Browser checks on December 13, 2026
+
+| Chromium 141 renderer | CSS viewport widths | Access and recovery |
+| --- | --- | --- |
+| Intel UHD Graphics 620 via Mesa | 390 and 1366 | Passed |
+| SwiftShader software rendering | 390, 820 and 1366 | Passed |
+
+The packaged desktop opened the sign-in form and Portal, handled a
+simulated service outage and reopened with an unassigned account.
+These tasks work in software. The tests checked the WebGL renderer and
+emulated touch on narrow screens.
+
+Dispatcher shift handoff and live incident handling still need a paired
+training exercise. The shared workspace tests cover cancelled refreshes
+and selection changes with unsaved edits.
+
+The access checks used simulated accounts and service responses. They
+do not establish live staff access, physical phone support or delegated
+command coverage. Run `node --test tests/workspace.test.mjs` for regression tests.
+
 Police Dispatch and [Police Records](https://github.com/CC-David-CC/police-records) share a PostgreSQL training service. Both apps launch from **Apps → Public Safety**. On the paired local training desktop, signed-in users open Dispatch as the dispatcher and Records as the officer. An imported observation appears on the board immediately. Its call intake uses the original statement and location. The **Write officer report** action carries the selected call to Records.
 
 Each exercise has its own roster and independent campus or municipal units. An instructor starts a fresh exercise and distributes its seat codes. Participants join from separate browser profiles. The desk records calls, caller statements, corrected locations, assignments, unit status, handoffs and dispositions. Open boards refresh every five seconds while idle. Refresh also pulls changes on demand.

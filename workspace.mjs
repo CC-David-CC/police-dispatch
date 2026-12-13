@@ -65,6 +65,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   const bar = document.createElement("header"),
     content = document.createElement("article"),
     status = document.createElement("output");
+  status.setAttribute("role", "status");
   root.append(bar, status, content);
   const controller = new AbortController();
   const key =
@@ -92,8 +93,13 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     busy = value;
     root.setAttribute("aria-busy", String(value));
   }
-  const registered = host.session()?.public?.kind === "registered";
+  const kind = host.session()?.public?.kind;
+  const registered = kind === "registered";
+  const sameAccount = () => !closed && host.session()?.public?.kind === kind && host.session()?.public?.sub === owner;
+  let deskPhase = registered ? "loading" : "ready";
   const office = defaultRole === "officer";
+  const appName = office ? "Police Records" : "Police Dispatch";
+  const roles = office ? "officer, supervisor or clerk" : "dispatcher, officer or guard";
   const allowedRoles = office ? ["officer", "supervisor", "clerk"] : ["dispatcher", "officer", "guard"];
   const resource = "police-operations";
   const outboxKey = () => key + ".outbox." + desk.exercise + "." + desk.actor;
@@ -103,16 +109,36 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   const deskButtons =
     '<button type="button" data-op="desk" data-role="dispatcher">Work as dispatcher</button> <button type="button" data-op="desk" data-role="officer">Work as officer</button>';
   async function accountOperation(operation, fields = {}) {
-    if (!registered || host.session()?.public?.sub !== owner) throw Error("Sign in to use a named desk.");
+    if (!registered || !sameAccount()) throw Error("Sign in to use a named desk.");
     const ctx = await host.storage.accountFileContext();
+    if (!sameAccount() || !ctx.valid()) throw Error("The signed-in workspace changed.");
     const result = await ctx.files.request(operation, { resource, ...fields });
-    if (closed || !ctx.valid() || host.session()?.public?.sub !== owner) throw Error("The signed-in workspace changed.");
+    if (!sameAccount() || !ctx.valid()) throw Error("The signed-in workspace changed.");
     if (result?.error) throw Error(result.error);
     return result;
   }
   async function readDesks() {
-    const response = await accountOperation("desks");
-    desks = response.desks.filter((entry) => allowedRoles.includes(entry.role));
+    desks = [];
+    deskPhase = "loading";
+    draw();
+    try {
+      const response = await accountOperation("desks");
+      desks = response.desks.filter((entry) => allowedRoles.includes(entry.role));
+      deskPhase = "ready";
+      status.textContent = "";
+      return true;
+    } catch {
+      deskPhase = "failed";
+      draw();
+      return false;
+    }
+  }
+  function savedTarget() {
+    try {
+      return JSON.parse(sessionStorage.getItem(key + ".target") || "null");
+    } catch {
+      return null;
+    }
   }
   function readOutbox() {
     try {
@@ -154,20 +180,28 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     sessionStorage.setItem(deskKey, exercise);
     outbox = readOutbox();
     selection.pendingUpdates = outbox;
-    if (desk.onDuty) {
+    if (desk.onDuty) await openShift();
+    else draw();
+  }
+  async function openShift() {
+    try {
       await refresh();
-      await refreshQueued();
-    } else draw();
+    } catch {
+      // An unavailable desk must not start the reconnect loop or retry
+      // mutations. Keep the per-desk queue in this tab for later recovery.
+      deskPhase = "unavailable";
+      clearSeat();
+      return;
+    }
+    await refreshQueued();
   }
   async function changeShift(onDuty) {
     if (!onDuty && readOutbox().length) throw Error("Send or dismiss queued unit updates before ending your shift.");
     const result = await accountOperation(onDuty ? "start-shift" : "end-shift", {exercise: desk.exercise});
     desk.onDuty = result.onDuty;
     state = null;
-    if (desk.onDuty) {
-      await refresh();
-      await refreshQueued();
-    } else {
+    if (desk.onDuty) await openShift();
+    else {
       outbox = [];
       for (const field of Object.keys(selection)) delete selection[field];
       status.textContent = "Shift ended.";
@@ -222,8 +256,13 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     sessionStorage.setItem(key + "." + defaultRole, code);
     await refresh();
   }
-  root.addEventListener("input", () => {
-    dirty = true;
+  function recordsFilter(field) {
+    return office && state && ["search", "call", "report"].includes(field.name) &&
+      field.closest("[data-navigation]");
+  }
+  root.addEventListener("input", (e) => {
+    // Navigation invalidates an older read but does not edit the record.
+    if (!recordsFilter(e.target)) dirty = true;
     generation++;
   });
   function clearSeat() {
@@ -284,17 +323,30 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   }
   function draw() {
     if (closed) return;
-    if (host.session()?.public?.sub !== owner) {
-      bar.textContent = office ? "Police Records" : "Police Dispatch";
+    if (!sameAccount()) {
+      bar.textContent = appName;
       status.textContent = "";
       content.textContent = "The WebOS account changed. Reopen this app.";
       return;
     }
     bar.textContent = state ? [state.exercise.profile, state.exercise.name, state.actor, state.role,
       state.mode === "operational" ? "Operational" : "Training"].join(" · ")
-      : desk ? [desk.profile, desk.name, desk.actor, desk.role].join(" · ") : office ? "Police Records" : "Police Dispatch";
+      : desk ? [desk.profile, desk.name, desk.actor, desk.role, desk.mode].join(" · ") : appName;
     if (!state && !registered && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
-      content.innerHTML = "<p>Sign in to WebOS to see the desks assigned to you.</p>";
+      const desktop = host.desktop;
+      content.innerHTML = "<h2>Staff access</h2><p>Use the WebOS account assigned to your " + roles +
+        " desk. Open Session → Sign in, then reopen Apps → Public Safety → " + appName + ".</p>" +
+        (desktop?.showStatus && desktop.closePopups ? appendControl("account", "Account options") : "") +
+        "<p>For a community report or a private receipt, use Apps → Public Safety → Public Safety Portal.</p>" +
+        (desktop?.launch ? appendControl("portal", "Open Public Safety Portal") : "");
+      return;
+    }
+    if (registered && deskPhase !== "ready") {
+      const loading = deskPhase === "loading";
+      status.textContent = loading ? "Loading your desks…" : deskPhase === "unavailable"
+        ? "Couldn’t open this shift. Retry to check your desks."
+        : "Couldn’t load your desks. Check your connection and try again.";
+      content.innerHTML = loading ? "" : appendControl("retry-desks", "Retry");
       return;
     }
     if (desk) {
@@ -312,27 +364,69 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
       return;
     }
     const entries = desks.map((entry) => '<li>' +
-      appendControl("named-desk", entry.name + " · " + entry.actor + " · " + entry.role,
+      appendControl("named-desk", entry.name + " · " + entry.actor + " · " + entry.role + " · " + entry.mode,
         'data-exercise="' + esc(entry.exercise) + '"') + ' <span>' +
       esc(entry.onDuty ? "On duty" : "Off duty") + '</span></li>').join("");
     const named = registered ? '<h2>My desks</h2>' +
-      (entries ? '<ul class="police-desk-list">' + entries + '</ul>' : '<p>No named desks are assigned to this account.</p><p>WebOS account ID <code>' + esc(owner) + '</code></p>') : "";
+      (entries ? '<ul class="police-desk-list">' + entries + '</ul>' :
+        "<p>No desks assigned for " + appName + ". This app uses " + roles +
+        " desks. Check the signed-in account or ask your agency administrator.</p>" + appendControl("retry-desks", "Check again") +
+        (owner ? " " + appendControl("account-id", "Show my WebOS account ID", 'aria-expanded="false"') +
+          "<code hidden></code>" : "")) : "";
     const training = "<details" + (showTraining || !registered ? " open" : "") + "><summary>Training exercise</summary>" +
       (registered ? deskButtons : "") +
       form("Join", '<label>Exercise code<input name="code" type="password" required autocomplete="off"></label>') +
       "</details>";
     content.innerHTML = named + training;
   }
-  async function refresh() {
-    state = await api({ action: "Read" });
-    const target = JSON.parse(sessionStorage.getItem(key + ".target") || "null");
+  async function refresh(version) {
+    const next = await api({ action: "Read" });
+    if (version !== undefined && version !== generation) return false;
+    state = next;
+    const target = savedTarget();
     if (target && (!target.exercise || target.exercise === desk?.exercise)) {
       selection[target.field] = target.id;
       sessionStorage.removeItem(key + ".target");
     }
     draw();
+    return true;
+  }
+  async function discardRecordEdits() {
+    const version = generation;
+    if (!host.ui?.confirm) {
+      status.textContent = "Finish editing before changing this view.";
+      return false;
+    }
+    try {
+      const confirmed = await host.ui.confirm("Changing this view will discard unsaved form edits.", {
+        title: "Unsaved changes", confirmLabel: "Discard changes", cancelLabel: "Keep editing",
+        danger: true, signal: controller.signal,
+      });
+      return confirmed === true && sameAccount() && generation === version;
+    } catch {
+      return false;
+    }
+  }
+  async function changeRecordsFilter(name, value, field) {
+    const previous = String(selection[name] ?? "");
+    if (value === previous) return;
+    const focus = !field || document.activeElement === field;
+    if (field && (busy || dirty)) field.value = previous;
+    if (busy || !sameAccount()) return;
+    if (dirty) {
+      setBusy(true);
+      try {
+        if (!await discardRecordEdits()) return;
+      } finally { setBusy(false); }
+    }
+    generation++;
+    dirty = false;
+    selection[name] = value;
+    draw();
+    if (name === "search" && focus) content.querySelector('input[name="search"]')?.focus();
   }
   root.addEventListener("change", (e) => {
+    if (recordsFilter(e.target)) return changeRecordsFilter(e.target.name, e.target.value, e.target);
     if (e.target.closest("[data-navigation]")) {
       selection[e.target.name] = e.target.value;
       draw();
@@ -341,9 +435,29 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   root.addEventListener("click", async (e) => {
     const button = e.target.closest("button[data-op]");
     const op = button?.dataset.op;
-    if (busy || !op) return;
+    if (busy || !op || !sameAccount()) return;
     try {
-      if (["named-desk", "start-shift", "end-shift", "desk-list", "retry-updates", "dismiss-update"].includes(op)) {
+      if (op === "account" && !registered) {
+        host.desktop.closePopups();
+        host.desktop.showStatus("account", button);
+        return;
+      }
+      if (op === "portal" && !registered) {
+        host.desktop.launch("public-safety-portal");
+        return;
+      }
+      if (op === "clear-search" && office && state) {
+        return changeRecordsFilter("search", "");
+      }
+      if (op === "account-id" && registered && !desk && !state && !desks.length && deskPhase === "ready") {
+        const id = button.nextElementSibling;
+        id.hidden = !id.hidden;
+        id.textContent = id.hidden ? "" : owner;
+        button.textContent = (id.hidden ? "Show" : "Hide") + " my WebOS account ID";
+        button.setAttribute("aria-expanded", String(!id.hidden));
+        return;
+      }
+      if (["named-desk", "start-shift", "end-shift", "desk-list", "retry-desks", "retry-updates", "dismiss-update"].includes(op)) {
         setBusy(true);
         try {
           switch (op) {
@@ -353,8 +467,11 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
             case "desk-list":
               sessionStorage.removeItem(deskKey);
               clearSeat();
-              await readDesks();
-              draw();
+              if (await readDesks()) draw();
+              break;
+            case "retry-desks":
+              // Retry the list only. Opening a prior shift can send queued updates.
+              if (registered && !desk && !state && await readDesks()) draw();
               break;
             case "retry-updates": await refreshQueued(); break;
             case "dismiss-update":
@@ -389,7 +506,8 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
         setBusy(true);
         generation++;
         try {
-          await refresh();
+          if (office && state && dirty && !await discardRecordEdits()) return;
+          if (!await refresh(office ? generation : undefined)) return;
           dirty = false;
           if (desk) await refreshQueued();
         } finally { setBusy(false); }
@@ -474,8 +592,10 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
     }
   });
   root.addEventListener("submit", async (e) => {
+    // The separate agency administration forms submit through their own handlers.
+    if (!e.target.dataset.action) return;
     e.preventDefault();
-    if (busy) return;
+    if (busy || !sameAccount()) return;
     const data = Object.fromEntries(new FormData(e.target)),
       action = e.target.dataset.action;
     if (["Release", "Prepare resident release"].includes(action))
@@ -546,7 +666,7 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   window.addEventListener("online", retryWhenOnline, {signal: controller.signal});
   draw();
   const timer = setInterval(async () => {
-    if (host.session()?.public?.sub !== owner) {
+    if (!sameAccount()) {
       state = null;
       code = "";
       desk = null;
@@ -592,21 +712,21 @@ export function mountWorkspace(host, render, defaultRole = "dispatcher") {
   }, 5000);
   const ready = (async () => {
     if (registered) {
-      try {
-        await readDesks();
-        const target = JSON.parse(sessionStorage.getItem(key + ".target") || "null");
-        const prior = target?.exercise ?? sessionStorage.getItem(deskKey);
-        if (desks.some((entry) => entry.exercise === prior)) {
-          await selectDesk(prior);
-          return;
-        }
-      } catch (error) {
-        if (desk) { status.textContent = error.message; return; }
+      if (!await readDesks() || !sameAccount()) return;
+      const prior = savedTarget()?.exercise ?? sessionStorage.getItem(deskKey);
+      if (desks.some((entry) => entry.exercise === prior)) {
+        await selectDesk(prior);
+        return;
       }
     }
     if (code && !desks.length) {
-      await refresh();
-      if (office && state.sharedDesk && !state.versions) await enterDesk("officer");
+      try {
+        await refresh();
+        if (office && state.sharedDesk && !state.versions) await enterDesk("officer");
+      } catch {
+        clearSeat();
+        if (sameAccount()) status.textContent = "Couldn’t reopen the training seat. Check your exercise code.";
+      }
     } else draw();
   })().catch((error) => { status.textContent = error.message; });
   return {

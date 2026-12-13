@@ -14,7 +14,7 @@ export function agencyAdmin(host) {
     element.innerHTML = `<details><summary>Provision an agency</summary><form>
       <label>Agency name<input name="name" required maxlength="120"></label>
       <label>Service area<input name="profile" required maxlength="120"></label>
-      <label>Environment<select name="mode"><option>training</option><option>operational</option></select></label>
+      <label>Environment<select name="mode"><option>training</option>${access.trainingOnly ? "" : "<option>operational</option>"}</select></label>
       <label><input name="publicIntake" type="checkbox"> Enable a public resident report destination</label>
       <label>Destination label<input name="intakeLabel" maxlength="120" value="Community reports"></label>
       <fieldset><legend>Staff</legend></fieldset><button type="button" data-add="staff">Add staff member</button>
